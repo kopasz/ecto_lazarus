@@ -14,6 +14,7 @@ defmodule EctoLazarus.Query do
     query
     |> maybe_filter_root(opts)
     |> maybe_recurse_from(opts)
+    |> maybe_recurse_wheres(opts)
     |> maybe_recurse_unions(opts)
   end
 
@@ -44,6 +45,29 @@ defmodule EctoLazarus.Query do
   end
 
   defp maybe_recurse_from(query, _opts), do: query
+
+  defp maybe_recurse_wheres(%Ecto.Query{wheres: wheres} = query, opts)
+       when is_list(wheres) and wheres != [] do
+    new_wheres =
+      Enum.map(wheres, fn
+        %Ecto.Query.BooleanExpr{subqueries: subqueries} = expr
+        when is_list(subqueries) and subqueries != [] ->
+          new_subqueries =
+            Enum.map(subqueries, fn
+              %Ecto.SubQuery{query: inner} = subquery ->
+                %{subquery | query: deep_filter_soft_deleted(inner, opts)}
+            end)
+
+          %{expr | subqueries: new_subqueries}
+
+        expr ->
+          expr
+      end)
+
+    %{query | wheres: new_wheres}
+  end
+
+  defp maybe_recurse_wheres(query, _opts), do: query
 
   defp maybe_recurse_unions(%Ecto.Query{combinations: combinations} = query, opts)
        when is_list(combinations) and combinations != [] do

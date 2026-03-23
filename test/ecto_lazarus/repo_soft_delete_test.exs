@@ -186,6 +186,59 @@ defmodule EctoLazarus.RepoSoftDeleteTest do
 
       assert ids_with_deleted == Enum.sort([gone_a.id, gone_b.id, kept_a.id, kept_b.id])
     end
+
+    test "exists() subqueries are filtered" do
+      location = insert_location()
+      _gone = insert_author(location, %{deleted_at: now()})
+      _kept = insert_author(location)
+
+      query =
+        from(location in TestLocation,
+          as: :location,
+          where:
+            exists(
+              from(author in TestAuthor,
+                where: author.test_location_id == parent_as(:location).id,
+                select: 1
+              )
+            ),
+          select: location.id
+        )
+
+      assert Repo.all(query) == [location.id]
+
+      location
+      |> Ecto.assoc(:test_authors)
+      |> where([author], is_nil(author.deleted_at))
+      |> Repo.update_all(set: [deleted_at: DateTime.utc_now()])
+
+      assert Repo.all(query) == []
+      assert Repo.all(query, with_deleted: true) == [location.id]
+    end
+
+    test "not exists() excludes rows whose only children are soft-deleted" do
+      location_with_author = insert_location()
+      location_only_deleted = insert_location()
+      _kept_author = insert_author(location_with_author)
+      _gone_author = insert_author(location_only_deleted, %{deleted_at: now()})
+
+      query =
+        from(location in TestLocation,
+          as: :location,
+          where:
+            not exists(
+              from(author in TestAuthor,
+                where: author.test_location_id == parent_as(:location).id,
+                select: 1
+              )
+            ),
+          select: location.id
+        )
+
+      ids = Repo.all(query)
+      assert location_only_deleted.id in ids
+      refute location_with_author.id in ids
+    end
   end
 
   describe "joins" do
