@@ -12,6 +12,7 @@ db_path = Path.join(db_dir, "test.sqlite3")
 
 repo_config = [
   database: db_path,
+  log: false,
   stacktrace: true,
   foreign_keys: :on,
   # SQLite will wait briefly for locks instead of failing immediately while
