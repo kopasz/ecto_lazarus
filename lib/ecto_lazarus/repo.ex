@@ -5,8 +5,6 @@ defmodule EctoLazarus.Repo do
   This module is usually used indirectly via `use EctoLazarus`.
   """
 
-  @deleted_at_field :deleted_at
-
   @doc """
   Safely extends `prepare_query/3` after `EctoLazarus` has injected its
   read-side soft-delete filtering.
@@ -27,6 +25,7 @@ defmodule EctoLazarus.Repo do
     allow_override? = Keyword.get(opts, :allow_prepare_query_override, false)
     bypass_tables = Keyword.get(opts, :bypass_tables, [])
     bypass_schemas = Keyword.get(opts, :bypass_schemas, [])
+    deleted_at_field = EctoLazarus.Config.deleted_at_field()
 
     quote do
       @bypassed_ecto_modules [
@@ -35,22 +34,22 @@ defmodule EctoLazarus.Repo do
         Ecto.Association.ManyToMany
       ]
 
-      @doc "Soft-deletes a single struct by setting `:deleted_at`."
+      @doc "Soft-deletes a single struct by setting the deleted-at field."
       def soft_delete(struct, opts \\ []) do
         EctoLazarus.Runtime.soft_delete(__MODULE__, struct, opts)
       end
 
-      @doc "Soft-deletes a single struct by setting `:deleted_at` (bang version)."
+      @doc "Soft-deletes a single struct by setting the deleted-at field (bang version)."
       def soft_delete!(struct, opts \\ []) do
         EctoLazarus.Runtime.soft_delete!(__MODULE__, struct, opts)
       end
 
-      @doc "Soft-deletes a list of structs by setting `:deleted_at`."
+      @doc "Soft-deletes a list of structs by setting the deleted-at field."
       def soft_delete_list(structs, opts \\ []) do
         EctoLazarus.Runtime.soft_delete_list(__MODULE__, structs, opts)
       end
 
-      @doc "Soft-deletes all rows matching a query by setting `:deleted_at`."
+      @doc "Soft-deletes all rows matching a query by setting the deleted-at field."
       def soft_delete_all(queryable, opts \\ []) do
         EctoLazarus.Runtime.soft_delete_all(__MODULE__, queryable, opts)
       end
@@ -329,7 +328,7 @@ defmodule EctoLazarus.Repo do
 
       defp __schema_has_deleted_at__(schema) when is_atom(schema) do
         function_exported?(schema, :__schema__, 1) and
-          unquote(@deleted_at_field) in schema.__schema__(:fields)
+          unquote(deleted_at_field) in schema.__schema__(:fields)
       end
 
       defp __schema_has_deleted_at__(_), do: false

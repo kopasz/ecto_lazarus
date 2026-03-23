@@ -7,14 +7,13 @@ defmodule EctoLazarus.Runtime do
   """
 
   import Ecto.Query
-  @deleted_at_field :deleted_at
-  @deletion_reason_field :deletion_reason
+  alias EctoLazarus.Config
 
   @doc """
-  Soft-deletes a single Ecto schema struct by setting its `:deleted_at` field.
+  Soft-deletes a single Ecto schema struct by setting its deleted-at field.
 
   Options:
-    * `:reason` - sets `:deletion_reason` when the schema supports it
+    * `:reason` - sets the deletion-reason field when the schema supports it
     * `:cascade` - cascades to associations when true (default: `true`)
     * `:cascade_depth` - max cascade depth (default: `10`)
     * `:skip_associations` - associations to skip when cascading
@@ -37,15 +36,17 @@ defmodule EctoLazarus.Runtime do
     schema = struct.__struct__
     now = DateTime.utc_now()
     reason = Keyword.get(opts, :reason)
+    deleted_at_field = deleted_at_field()
+    deletion_reason_field = deletion_reason_field()
 
-    base = %{@deleted_at_field => now}
+    base = %{deleted_at_field => now}
 
     include_reason? =
       is_binary(reason) and schema_has_deletion_reason?(schema)
 
     changes =
       if include_reason? do
-        Map.put(base, @deletion_reason_field, reason)
+        Map.put(base, deletion_reason_field, reason)
       else
         base
       end
@@ -102,19 +103,21 @@ defmodule EctoLazarus.Runtime do
     schema = root_schema(query)
     now = DateTime.utc_now()
     reason = Keyword.get(opts, :reason)
+    deleted_at_field = deleted_at_field()
+    deletion_reason_field = deletion_reason_field()
 
     include_reason? =
       is_binary(reason) and is_atom(schema) and schema_has_deletion_reason?(schema)
 
     set =
       if include_reason? do
-        [{@deleted_at_field, now}, {@deletion_reason_field, reason}]
+        [{deleted_at_field, now}, {deletion_reason_field, reason}]
       else
-        [{@deleted_at_field, now}]
+        [{deleted_at_field, now}]
       end
 
     query
-    |> where([row], is_nil(field(row, ^@deleted_at_field)))
+    |> where([row], is_nil(field(row, ^deleted_at_field)))
     |> repo.update_all(set: set)
   end
 
@@ -177,21 +180,23 @@ defmodule EctoLazarus.Runtime do
     primary_key = root_pk!(query)
     schema = root_schema(query)
     reason = Keyword.get(opts, :reason)
+    deleted_at_field = deleted_at_field()
+    deletion_reason_field = deletion_reason_field()
 
     include_reason? =
       is_binary(reason) and is_atom(schema) and schema_has_deletion_reason?(schema)
 
     set =
       if include_reason? do
-        [{@deleted_at_field, deleted_at}, {@deletion_reason_field, reason}]
+        [{deleted_at_field, deleted_at}, {deletion_reason_field, reason}]
       else
-        [{@deleted_at_field, deleted_at}]
+        [{deleted_at_field, deleted_at}]
       end
 
     query
     |> where(
       [row],
-      is_nil(field(row, ^@deleted_at_field)) and field(row, ^primary_key) in ^Enum.uniq(ids)
+      is_nil(field(row, ^deleted_at_field)) and field(row, ^primary_key) in ^Enum.uniq(ids)
     )
     |> repo.update_all(set: set)
   end
@@ -273,11 +278,14 @@ defmodule EctoLazarus.Runtime do
   defp root_schema(%Ecto.Query{from: %{source: {_, schema}}}) when is_atom(schema), do: schema
   defp root_schema(_), do: nil
 
-  defp schema_has_deletion_reason?(schema), do: schema_has_field?(schema, @deletion_reason_field)
+  defp schema_has_deletion_reason?(schema), do: schema_has_field?(schema, deletion_reason_field())
 
   defp schema_has_field?(schema, field) when is_atom(schema) do
     function_exported?(schema, :__schema__, 1) and field in schema.__schema__(:fields)
   end
 
   defp schema_has_field?(_schema, _field), do: false
+
+  defp deleted_at_field, do: Config.deleted_at_field()
+  defp deletion_reason_field, do: Config.deletion_reason_field()
 end

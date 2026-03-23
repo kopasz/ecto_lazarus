@@ -4,8 +4,7 @@ defmodule EctoLazarus.Query do
   """
 
   import Ecto.Query
-
-  @deleted_at_field :deleted_at
+  alias EctoLazarus.Config
 
   @doc """
   Recursively applies soft-delete filtering to a query unless
@@ -30,7 +29,8 @@ defmodule EctoLazarus.Query do
         query
 
       true ->
-        where(query, [row], is_nil(field(row, ^@deleted_at_field)))
+        deleted_at_field = deleted_at_field()
+        where(query, [row], is_nil(field(row, ^deleted_at_field)))
     end
   end
 
@@ -58,11 +58,13 @@ defmodule EctoLazarus.Query do
 
   defp maybe_recurse_unions(query, _opts), do: query
 
-  defp schema_has_deleted_at?(schema), do: schema_has_field?(schema, @deleted_at_field)
+  defp schema_has_deleted_at?(schema), do: schema_has_field?(schema, deleted_at_field())
 
   defp schema_has_field?(schema, field) when is_atom(schema) do
     function_exported?(schema, :__schema__, 1) and field in schema.__schema__(:fields)
   end
 
   defp schema_has_field?(_schema, _field), do: false
+
+  defp deleted_at_field, do: Config.deleted_at_field()
 end

@@ -1,7 +1,7 @@
 defmodule EctoLazarus do
   @moduledoc """
-  Soft-delete primitives and Repo integration for Ecto schemas that include a
-  `:deleted_at` field.
+  Soft-delete primitives and Repo integration for Ecto schemas that include
+  soft-delete fields.
 
   `EctoLazarus` is the main entrypoint for the library. Use it in your Repo to
   opt into explicit soft-delete APIs and automatic filtering of soft-deleted

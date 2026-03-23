@@ -20,9 +20,6 @@ defmodule EctoLazarus.Schema do
       @hard_delete_on_replace [:audit_logs]
   """
 
-  @deleted_at_field :deleted_at
-  @deletion_reason_field :deletion_reason
-
   defmacro __using__(_opts) do
     quote do
       import unquote(__MODULE__), only: [soft_deletes: 0, soft_deletes: 1]
@@ -38,13 +35,13 @@ defmodule EctoLazarus.Schema do
   Adds soft-delete fields inside a schema block.
 
   Options:
-    * `:deleted_at_type` - field type for `:deleted_at` (default: `:utc_datetime_usec`)
-    * `:include_reason` - adds `:deletion_reason` when true (default: `true`)
-    * `:reason_type` - field type for `:deletion_reason` (default: `:string`)
+    * `:deleted_at_type` - field type for the deleted-at field (default: `:utc_datetime_usec`)
+    * `:include_reason` - adds the deletion-reason field when true (default: `true`)
+    * `:reason_type` - field type for the deletion-reason field (default: `:string`)
   """
   defmacro soft_deletes(opts \\ []) do
-    deleted_at_field = @deleted_at_field
-    deletion_reason_field = @deletion_reason_field
+    deleted_at_field = EctoLazarus.Config.deleted_at_field()
+    deletion_reason_field = EctoLazarus.Config.deletion_reason_field()
 
     quote do
       opts =
