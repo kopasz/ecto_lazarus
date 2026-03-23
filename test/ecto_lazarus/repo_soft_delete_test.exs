@@ -1,0 +1,664 @@
+# credo:disable-for-this-file Credo.Check.Refactor.Apply
+
+defmodule EctoLazarus.RepoSoftDeleteTest do
+  use EctoLazarus.DataCase, async: false
+
+  import Ecto.Query
+
+  alias EctoLazarus.TestRepo, as: Repo
+
+  alias EctoLazarus.TestSchemas.{
+    BypassSchema,
+    TestAccount,
+    TestAuthor,
+    TestChild,
+    TestComment,
+    TestLocation,
+    TestParent,
+    TestPost,
+    TestRating,
+    TestToken
+  }
+
+  defp now, do: DateTime.utc_now()
+
+  defp insert_location(attrs \\ %{}) do
+    defaults = %{address: "Loc #{System.unique_integer([:positive])}", deleted_at: nil}
+    %TestLocation{} |> Ecto.Changeset.change(Map.merge(defaults, attrs)) |> Repo.insert!()
+  end
+
+  defp insert_author(%TestLocation{} = location, attrs \\ %{}) do
+    defaults = %{
+      name: "Author #{System.unique_integer([:positive])}",
+      test_location_id: location.id,
+      deleted_at: nil
+    }
+
+    %TestAuthor{} |> Ecto.Changeset.change(Map.merge(defaults, attrs)) |> Repo.insert!()
+  end
+
+  defp insert_post(attrs \\ %{}) do
+    defaults = %{
+      title: "Post #{System.unique_integer([:positive])}",
+      content: "Content",
+      deleted_at: nil
+    }
+
+    %TestPost{} |> Ecto.Changeset.change(Map.merge(defaults, attrs)) |> Repo.insert!()
+  end
+
+  defp insert_comment(%TestPost{} = post, attrs \\ %{}) do
+    defaults = %{
+      body: "Comment #{System.unique_integer([:positive])}",
+      test_post_id: post.id,
+      deleted_at: nil
+    }
+
+    %TestComment{} |> Ecto.Changeset.change(Map.merge(defaults, attrs)) |> Repo.insert!()
+  end
+
+  defp insert_rating(%TestComment{} = comment, attrs) do
+    defaults = %{
+      score: 5,
+      test_comment_id: comment.id,
+      deleted_at: nil
+    }
+
+    %TestRating{} |> Ecto.Changeset.change(Map.merge(defaults, attrs)) |> Repo.insert!()
+  end
+
+  describe "base filtering on TestAuthor and TestLocation" do
+    test "get/all hide soft-deleted authors by default; with_deleted opts in" do
+      location = insert_location()
+      gone = insert_author(location, %{deleted_at: now()})
+      kept = insert_author(location)
+
+      assert Repo.get(TestAuthor, gone.id) == nil
+      assert Repo.get(TestAuthor, kept.id).id == kept.id
+      assert Repo.get(TestAuthor, gone.id, with_deleted: true).id == gone.id
+
+      assert Repo.all(from(author in TestAuthor, select: author.id)) == [kept.id]
+
+      assert Repo.all(from(author in TestAuthor, select: author.id), with_deleted: true)
+             |> Enum.sort() == Enum.sort([gone.id, kept.id])
+    end
+
+    test "get/all hide soft-deleted locations by default; with_deleted opts in" do
+      gone = insert_location(%{deleted_at: now()})
+      kept = insert_location()
+
+      assert Repo.get(TestLocation, gone.id) == nil
+      assert Repo.get(TestLocation, kept.id).id == kept.id
+      assert Repo.get(TestLocation, gone.id, with_deleted: true).id == gone.id
+
+      assert Repo.all(from(location in TestLocation, select: location.id)) == [kept.id]
+    end
+  end
+
+  describe "preloads respect soft-delete on the target schema" do
+    test "belongs_to preloads hide soft-deleted rows by default" do
+      location_gone = insert_location(%{deleted_at: now()})
+      location_kept = insert_location()
+      author1 = insert_author(location_gone)
+      author2 = insert_author(location_kept)
+
+      [author1, author2] =
+        TestAuthor
+        |> where([author], author.id in ^[author1.id, author2.id])
+        |> Repo.all()
+        |> Repo.preload(:test_location)
+
+      assert author1.test_location == nil
+      assert author2.test_location.id == location_kept.id
+    end
+
+    test "belongs_to preloads respect with_deleted: true" do
+      location_gone = insert_location(%{deleted_at: now()})
+      author = insert_author(location_gone)
+
+      author =
+        Repo.get!(TestAuthor, author.id) |> Repo.preload(:test_location, with_deleted: true)
+
+      assert author.test_location.id == location_gone.id
+    end
+
+    test "has_many preloads hide soft-deleted rows by default" do
+      location = insert_location()
+      _gone = insert_author(location, %{deleted_at: now()})
+      kept = insert_author(location)
+
+      location = Repo.get!(TestLocation, location.id) |> Repo.preload(:test_authors)
+      assert Enum.map(location.test_authors, & &1.id) == [kept.id]
+    end
+
+    test "has_many preloads respect with_deleted: true" do
+      location = insert_location()
+      gone = insert_author(location, %{deleted_at: now()})
+      kept = insert_author(location)
+
+      location =
+        Repo.get!(TestLocation, location.id) |> Repo.preload(:test_authors, with_deleted: true)
+
+      assert Enum.sort(Enum.map(location.test_authors, & &1.id)) ==
+               Enum.sort([gone.id, kept.id])
+    end
+  end
+
+  describe "subqueries, unions, and exists clauses" do
+    test "subqueries rooted at a soft-delete schema stay filtered" do
+      location = insert_location()
+      _gone = insert_author(location, %{deleted_at: now()})
+      kept = insert_author(location)
+
+      inner = from(author in TestAuthor, select: author)
+      query = from(author in subquery(inner), select: author.id)
+
+      assert Repo.all(query) == [kept.id]
+    end
+
+    test "union_all filters both sides unless with_deleted is set" do
+      location = insert_location()
+      gone_a = insert_author(location, %{deleted_at: now(), name: "A"})
+      gone_b = insert_author(location, %{deleted_at: now(), name: "B"})
+      kept_a = insert_author(location, %{name: "A"})
+      kept_b = insert_author(location, %{name: "B"})
+
+      query_a = from(author in TestAuthor, where: author.name == "A", select: %{id: author.id})
+      query_b = from(author in TestAuthor, where: author.name == "B", select: %{id: author.id})
+
+      unioned =
+        from(result in subquery(query_a))
+        |> union_all(^subquery(query_b))
+
+      ids =
+        unioned
+        |> select([result], result.id)
+        |> Repo.all()
+        |> Enum.sort()
+
+      assert ids == Enum.sort([kept_a.id, kept_b.id])
+
+      ids_with_deleted =
+        unioned
+        |> select([result], result.id)
+        |> Repo.all(with_deleted: true)
+        |> Enum.sort()
+
+      assert ids_with_deleted == Enum.sort([gone_a.id, gone_b.id, kept_a.id, kept_b.id])
+    end
+  end
+
+  describe "joins" do
+    test "joined sources are not auto-filtered unless the join predicate is explicit" do
+      location = insert_location()
+      gone = insert_author(location, %{deleted_at: now()})
+      kept = insert_author(location)
+
+      ids =
+        from(location in TestLocation,
+          join: author in assoc(location, :test_authors),
+          where: location.id == ^location.id,
+          select: author.id
+        )
+        |> Repo.all()
+        |> Enum.sort()
+
+      assert ids == Enum.sort([gone.id, kept.id])
+
+      filtered_ids =
+        from(location in TestLocation,
+          join: author in assoc(location, :test_authors),
+          where: location.id == ^location.id and is_nil(author.deleted_at),
+          select: author.id
+        )
+        |> Repo.all()
+
+      assert filtered_ids == [kept.id]
+    end
+  end
+
+  describe "bulk soft delete helpers" do
+    test "soft_delete_list soft-deletes active rows and is idempotent" do
+      location = insert_location()
+      author1 = insert_author(location)
+      author2 = insert_author(location)
+      author3 = insert_author(location, %{deleted_at: now()})
+
+      assert Repo.soft_delete_list([author1, author2, author3]) == {2, nil}
+      assert Repo.soft_delete_list([author1, author2, author3]) == {0, nil}
+      assert Repo.all(TestAuthor) == []
+      assert length(Repo.all(TestAuthor, with_deleted: true)) == 3
+    end
+
+    test "soft_delete_list rejects mixed schemas" do
+      location = insert_location()
+      author = insert_author(location)
+
+      assert_raise ArgumentError, ~r/mixed schemas not allowed in soft_delete_list\/1/, fn ->
+        Repo.soft_delete_list([author, location])
+      end
+    end
+
+    test "soft_delete_ids dedupes ids and soft-deletes matching rows" do
+      location = insert_location()
+      author1 = insert_author(location)
+      author2 = insert_author(location)
+      author3 = insert_author(location)
+
+      assert EctoLazarus.soft_delete_ids(Repo, TestAuthor, [author1.id, author3.id, author1.id]) ==
+               {2, nil}
+
+      remaining_ids = Repo.all(from(author in TestAuthor, select: author.id))
+      assert remaining_ids == [author2.id]
+    end
+
+    test "soft_delete_ids accepts a scoped query" do
+      location1 = insert_location()
+      location2 = insert_location()
+      author1 = insert_author(location1)
+      _author2 = insert_author(location1)
+      author3 = insert_author(location2)
+
+      scoped = from(author in TestAuthor, where: author.test_location_id == ^location1.id)
+
+      assert EctoLazarus.soft_delete_ids(Repo, scoped, [author1.id, author3.id]) == {1, nil}
+
+      assert Repo.aggregate(
+               from(author in TestAuthor, where: author.test_location_id == ^location1.id),
+               :count
+             ) == 1
+
+      assert Repo.aggregate(
+               from(author in TestAuthor, where: author.test_location_id == ^location2.id),
+               :count
+             ) == 1
+    end
+
+    test "soft_delete_ids and soft_delete_list handle empty inputs" do
+      assert EctoLazarus.soft_delete_ids(Repo, TestAuthor, []) == {0, nil}
+      assert EctoLazarus.Runtime.soft_delete_list(Repo, []) == {0, nil}
+    end
+  end
+
+  describe "soft_delete_all and hard delete escape hatches" do
+    test "soft_delete_all respects the query scope" do
+      location1 = insert_location()
+      location2 = insert_location()
+      _author1 = insert_author(location1)
+      _author2 = insert_author(location1)
+      author3 = insert_author(location2)
+
+      assert Repo.soft_delete_all(
+               from(author in TestAuthor, where: author.test_location_id == ^location1.id)
+             ) ==
+               {2, nil}
+
+      assert Repo.all(from(author in TestAuthor, where: author.test_location_id == ^location1.id)) ==
+               []
+
+      assert Repo.all(from(author in TestAuthor, where: author.test_location_id == ^location2.id)) ==
+               [author3]
+    end
+
+    test "hard_delete and hard_delete_all remove rows physically" do
+      location = insert_location()
+      author1 = insert_author(location)
+      author2 = insert_author(location)
+      _gone = insert_author(location, %{deleted_at: now()})
+
+      assert {:ok, _} = Repo.hard_delete(author1)
+      assert Repo.get(TestAuthor, author1.id, with_deleted: true) == nil
+
+      assert Repo.hard_delete_all(from(author in TestAuthor, where: author.id == ^author2.id)) ==
+               {1, nil}
+
+      assert Repo.get(TestAuthor, author2.id, with_deleted: true) == nil
+      assert length(Repo.all(TestAuthor, with_deleted: true)) == 1
+    end
+
+    test "delete, delete!, and delete_all raise unless bypassed" do
+      location = insert_location()
+      author = insert_author(location)
+
+      assert_raise ArgumentError, ~r/Repo.delete\/1 is disabled/, fn ->
+        apply(Repo, :delete, [author])
+      end
+
+      assert_raise ArgumentError, ~r/Repo.delete!\/1 is disabled/, fn ->
+        apply(Repo, :delete!, [author])
+      end
+
+      assert_raise ArgumentError, ~r/Repo.delete_all\/1 is disabled/, fn ->
+        apply(Repo, :delete_all, [from(author in TestAuthor)])
+      end
+    end
+  end
+
+  describe "single-row soft delete APIs" do
+    test "soft_delete hides the row by default and with_deleted reveals it" do
+      location = insert_location()
+      author = insert_author(location)
+
+      assert {:ok, deleted} = Repo.soft_delete(author)
+      assert deleted.id == author.id
+      assert deleted.deleted_at != nil
+
+      assert Repo.get(TestAuthor, author.id) == nil
+      assert Repo.get(TestAuthor, author.id, with_deleted: true).id == author.id
+    end
+
+    test "soft_delete is idempotent on an already deleted struct" do
+      location = insert_location()
+      author = insert_author(location)
+
+      {:ok, first} = Repo.soft_delete(author)
+      assert Repo.soft_delete(first) == {:error, :not_found}
+    end
+
+    test "soft_delete and bulk helpers persist deletion_reason" do
+      location = insert_location()
+      author1 = insert_author(location)
+      author2 = insert_author(location)
+      author3 = insert_author(location)
+
+      assert {:ok, deleted} = Repo.soft_delete(author1, reason: "User requested closure")
+      assert deleted.deletion_reason == "User requested closure"
+
+      assert Repo.soft_delete_all(from(author in TestAuthor, where: author.id == ^author2.id),
+               reason: "Bulk cleanup"
+             ) == {1, nil}
+
+      assert Repo.soft_delete_list([author3], reason: "Privacy request") == {1, nil}
+
+      reasons =
+        Repo.all(from(author in TestAuthor, order_by: author.id), with_deleted: true)
+        |> Enum.map(& &1.deletion_reason)
+
+      assert reasons == ["User requested closure", "Bulk cleanup", "Privacy request"]
+    end
+
+    test "soft_delete! rolls back with the transaction and raises on double delete" do
+      location = insert_location()
+      author = insert_author(location)
+
+      assert_raise RuntimeError, "boom", fn ->
+        Repo.transaction(fn ->
+          _ = Repo.soft_delete!(author)
+          raise "boom"
+        end)
+      end
+
+      assert Repo.get!(TestAuthor, author.id).id == author.id
+      first = Repo.soft_delete!(author)
+
+      assert_raise ArgumentError, ~r/cannot soft-delete an already deleted record/, fn ->
+        Repo.soft_delete!(first)
+      end
+    end
+  end
+
+  describe "bypass whitelists and nested preload options" do
+    test "bypassed schemas and tables can still use delete_all" do
+      _record = %BypassSchema{label: "schema"} |> Repo.insert!()
+      Repo.insert_all("bypass_only_records", [%{label: "table"}])
+
+      assert apply(Repo, :delete_all, [BypassSchema]) == {1, nil}
+      assert apply(Repo, :delete_all, [from(row in "bypass_only_records")]) == {1, nil}
+    end
+
+    test "with_deleted: true applies across nested preloads" do
+      location = insert_location(%{deleted_at: now()})
+      author_gone = insert_author(location, %{deleted_at: now()})
+      author_kept = insert_author(location)
+
+      base = Repo.get!(TestAuthor, author_kept.id) |> Repo.preload(:test_location)
+      assert base.test_location == nil
+
+      loaded =
+        Repo.get!(TestAuthor, author_kept.id)
+        |> Repo.preload([test_location: [:test_authors]], with_deleted: true)
+
+      assert loaded.test_location.id == location.id
+
+      assert Enum.sort(Enum.map(loaded.test_location.test_authors, & &1.id)) ==
+               Enum.sort([author_gone.id, author_kept.id])
+    end
+  end
+
+  describe "cascading soft deletes" do
+    test "soft_delete_all with cascade: true cascades to associated authors" do
+      location = insert_location()
+      author1 = insert_author(location)
+      author2 = insert_author(location)
+
+      assert Repo.soft_delete_all(
+               from(location in TestLocation, where: location.id == ^location.id),
+               cascade: true
+             ) == {1, nil}
+
+      assert Repo.get(TestLocation, location.id) == nil
+      assert Repo.get(TestLocation, location.id, with_deleted: true).deleted_at != nil
+
+      assert Repo.all(from(author in TestAuthor, where: author.test_location_id == ^location.id)) ==
+               []
+
+      deleted_authors =
+        Repo.all(from(author in TestAuthor, where: author.test_location_id == ^location.id),
+          with_deleted: true
+        )
+
+      assert Enum.sort(Enum.map(deleted_authors, & &1.id)) == Enum.sort([author1.id, author2.id])
+      assert Enum.all?(deleted_authors, &(&1.deleted_at != nil))
+    end
+
+    test "cascade can be disabled, skipped, and given a reason" do
+      location1 = insert_location()
+      author1 = insert_author(location1)
+
+      assert Repo.soft_delete_all(
+               from(location in TestLocation, where: location.id == ^location1.id),
+               cascade: false
+             ) == {1, nil}
+
+      assert Repo.get(TestAuthor, author1.id) != nil
+
+      location2 = insert_location()
+      author2 = insert_author(location2)
+
+      assert Repo.soft_delete_all(
+               from(location in TestLocation, where: location.id == ^location2.id),
+               cascade: true,
+               skip_associations: [:test_authors],
+               reason: "Cleanup"
+             ) == {1, nil}
+
+      assert Repo.get(TestLocation, location2.id, with_deleted: true).deletion_reason == "Cleanup"
+      assert Repo.get(TestAuthor, author2.id) != nil
+    end
+
+    test "single-struct soft_delete and soft_delete! support cascading" do
+      location1 = insert_location()
+      author1 = insert_author(location1)
+
+      {:ok, deleted_location1} =
+        Repo.soft_delete(location1, cascade: true, reason: "User request")
+
+      assert deleted_location1.deletion_reason == "User request"
+
+      assert Repo.get(TestAuthor, author1.id, with_deleted: true).deletion_reason ==
+               "User request"
+
+      location2 = insert_location()
+      _author2 = insert_author(location2)
+      deleted_location2 = Repo.soft_delete!(location2, cascade: true)
+      assert deleted_location2.deleted_at != nil
+    end
+
+    test "cascade raises on non-schema-backed queries and on depth exhaustion" do
+      assert_raise ArgumentError, ~r/cascade delete requires a schema-backed query/, fn ->
+        Repo.soft_delete_all(from(row in "test_locations"), cascade: true)
+      end
+
+      location = insert_location()
+
+      assert_raise RuntimeError, ~r/cascade depth limit reached/, fn ->
+        Repo.soft_delete_all(
+          from(test_location in TestLocation, where: test_location.id == ^location.id),
+          cascade: true,
+          cascade_depth: 0
+        )
+      end
+    end
+  end
+
+  describe "mixed cascade behavior and deeper graphs" do
+    test "soft-deleting accounts hard-deletes tokens when configured" do
+      account =
+        %TestAccount{}
+        |> Ecto.Changeset.change(%{email: "test@example.com", name: "Test User"})
+        |> Repo.insert!()
+
+      token1 =
+        %TestToken{}
+        |> Ecto.Changeset.change(%{
+          token: "token_1",
+          expires_at: DateTime.add(DateTime.utc_now(), 3600, :second),
+          test_account_id: account.id
+        })
+        |> Repo.insert!()
+
+      token2 =
+        %TestToken{}
+        |> Ecto.Changeset.change(%{
+          token: "token_2",
+          expires_at: DateTime.add(DateTime.utc_now(), 7200, :second),
+          test_account_id: account.id
+        })
+        |> Repo.insert!()
+
+      assert Repo.soft_delete_all(from(account in TestAccount, where: account.id == ^account.id)) ==
+               {1, nil}
+
+      assert Repo.get(TestAccount, account.id) == nil
+      assert Repo.get(TestAccount, account.id, with_deleted: true).deleted_at != nil
+      assert Repo.get(TestToken, token1.id) == nil
+      assert Repo.get(TestToken, token2.id) == nil
+    end
+
+    test "3-level cascades propagate deletion_reason through the graph" do
+      post = insert_post()
+      comment = insert_comment(post)
+      rating1 = insert_rating(comment, %{score: 5})
+      rating2 = insert_rating(comment, %{score: 4})
+
+      assert Repo.soft_delete_all(from(post in TestPost, where: post.id == ^post.id),
+               cascade: true,
+               reason: "Post deleted by user"
+             ) == {1, nil}
+
+      assert Repo.get(TestPost, post.id, with_deleted: true).deletion_reason ==
+               "Post deleted by user"
+
+      assert Repo.get(TestComment, comment.id, with_deleted: true).deletion_reason ==
+               "Post deleted by user"
+
+      assert Repo.get(TestRating, rating1.id, with_deleted: true).deletion_reason ==
+               "Post deleted by user"
+
+      assert Repo.get(TestRating, rating2.id, with_deleted: true).deletion_reason ==
+               "Post deleted by user"
+    end
+  end
+
+  describe "on_replace: :delete_if_exists" do
+    test "soft children are soft-deleted and hard children are hard-deleted" do
+      parent =
+        %TestParent{name: "Parent"}
+        |> Ecto.Changeset.change()
+        |> Ecto.Changeset.put_assoc(:soft_children, [%TestChild{name: "Soft Child"}])
+        |> Ecto.Changeset.put_assoc(:hard_children, [%TestChild{name: "Hard Child"}])
+        |> Repo.insert!()
+
+      parent = Repo.preload(parent, [:soft_children, :hard_children])
+      [soft_child] = parent.soft_children
+      [hard_child] = parent.hard_children
+
+      changeset = TestParent.changeset(parent, %{soft_children: [], hard_children: []})
+      _updated_parent = Repo.update!(changeset)
+
+      refute Repo.get(TestChild, soft_child.id)
+      assert deleted_soft = Repo.get(TestChild, soft_child.id, with_deleted: true)
+      assert deleted_soft.deleted_at
+
+      assert deleted_soft.deletion_reason ==
+               "Removed by Ecto from parent association (soft_children in TestParent via on_replace: :delete_if_exists)"
+
+      refute Repo.get(TestChild, hard_child.id)
+      refute Repo.get(TestChild, hard_child.id, with_deleted: true)
+    end
+
+    test "cast_assoc and put_assoc both soft-delete removed soft children" do
+      parent = %TestParent{name: "Parent 1"} |> Repo.insert!()
+      child1 = %TestChild{name: "Child 1", parent_id: parent.id} |> Repo.insert!()
+      child2 = %TestChild{name: "Child 2", parent_id: parent.id} |> Repo.insert!()
+      child3 = %TestChild{name: "Child 3", parent_id: parent.id} |> Repo.insert!()
+
+      parent = Repo.preload(parent, :soft_children)
+
+      cast_changeset =
+        TestParent.changeset(parent, %{
+          soft_children: [
+            %{id: child1.id, name: "Child 1 Updated"},
+            %{id: child2.id, name: "Child 2"}
+          ]
+        })
+
+      {:ok, _} = Repo.update(cast_changeset)
+      assert Repo.get(TestChild, child3.id) == nil
+      assert Repo.get(TestChild, child3.id, with_deleted: true).deleted_at != nil
+
+      parent = Repo.preload(parent, :soft_children, force: true)
+
+      put_changeset =
+        parent
+        |> Ecto.Changeset.change()
+        |> Ecto.Changeset.put_assoc(:soft_children, [Repo.get!(TestChild, child1.id)])
+
+      {:ok, _} = Repo.update(put_changeset)
+
+      assert Repo.get(TestChild, child2.id) == nil
+      assert Repo.get(TestChild, child2.id, with_deleted: true).deletion_reason =~ "soft_children"
+    end
+
+    test "preloading soft_children excludes soft-deleted rows by default" do
+      parent = %TestParent{name: "Parent 5"} |> Repo.insert!()
+      child1 = %TestChild{name: "Active", parent_id: parent.id} |> Repo.insert!()
+
+      _child2 =
+        %TestChild{name: "Deleted", parent_id: parent.id, deleted_at: DateTime.utc_now()}
+        |> Repo.insert!()
+
+      parent = Repo.preload(parent, :soft_children)
+      assert Enum.map(parent.soft_children, & &1.id) == [child1.id]
+
+      parent = Repo.preload(parent, :soft_children, force: true, with_deleted: true)
+      assert length(parent.soft_children) == 2
+    end
+  end
+
+  describe "direct helper edge cases" do
+    test "deep_filter_soft_deleted returns non-query values unchanged" do
+      assert EctoLazarus.deep_filter_soft_deleted("not a query", []) == "not a query"
+      assert EctoLazarus.deep_filter_soft_deleted(nil, []) == nil
+      assert EctoLazarus.deep_filter_soft_deleted(%{foo: :bar}, []) == %{foo: :bar}
+    end
+
+    test "soft_delete_ids raises for raw table queries" do
+      query = from(row in "raw_table", select: row.id)
+
+      assert_raise ArgumentError, ~r/query root must be a schema source/, fn ->
+        EctoLazarus.soft_delete_ids(Repo, query, [1])
+      end
+    end
+  end
+end

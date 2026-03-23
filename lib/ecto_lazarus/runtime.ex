@@ -1,0 +1,283 @@
+defmodule EctoLazarus.Runtime do
+  @moduledoc """
+  Repo-agnostic soft-delete operations.
+
+  These functions power the Repo API injected by `use EctoLazarus`, but they
+  can also be called directly if you want to pass a Repo module explicitly.
+  """
+
+  import Ecto.Query
+  @deleted_at_field :deleted_at
+  @deletion_reason_field :deletion_reason
+
+  @doc """
+  Soft-deletes a single Ecto schema struct by setting its `:deleted_at` field.
+
+  Options:
+    * `:reason` - sets `:deletion_reason` when the schema supports it
+    * `:cascade` - cascades to associations when true (default: `true`)
+    * `:cascade_depth` - max cascade depth (default: `10`)
+    * `:skip_associations` - associations to skip when cascading
+  """
+  def soft_delete(repo, struct_or_changeset, opts \\ []) do
+    struct =
+      case struct_or_changeset do
+        %Ecto.Changeset{data: data} -> data
+        data -> data
+      end
+
+    if Keyword.get(opts, :cascade, true) do
+      soft_delete_with_cascade(repo, struct, opts)
+    else
+      soft_delete_without_cascade(repo, struct, opts)
+    end
+  end
+
+  defp soft_delete_without_cascade(repo, struct, opts) do
+    schema = struct.__struct__
+    now = DateTime.utc_now()
+    reason = Keyword.get(opts, :reason)
+
+    base = %{@deleted_at_field => now}
+
+    include_reason? =
+      is_binary(reason) and schema_has_deletion_reason?(schema)
+
+    changes =
+      if include_reason? do
+        Map.put(base, @deletion_reason_field, reason)
+      else
+        base
+      end
+
+    struct
+    |> Ecto.Changeset.change(changes)
+    |> repo.update()
+  end
+
+  defp soft_delete_with_cascade(repo, struct, opts) do
+    schema = struct.__struct__
+    pk_field = pk_field!(schema)
+    id = Map.fetch!(struct, pk_field)
+    query = from(row in schema, where: field(row, ^pk_field) == ^id)
+
+    case soft_delete_all(repo, query, opts) do
+      {1, nil} ->
+        {:ok, repo.get!(schema, id, with_deleted: true)}
+
+      {0, nil} ->
+        {:error, :not_found}
+    end
+  end
+
+  @doc """
+  Soft-deletes a single struct and raises on failure.
+  """
+  def soft_delete!(repo, struct, opts \\ []) do
+    case soft_delete(repo, struct, opts) do
+      {:ok, soft_deleted_struct} ->
+        soft_deleted_struct
+
+      {:error, :not_found} ->
+        raise ArgumentError, "cannot soft-delete an already deleted record"
+
+      {:error, changeset} ->
+        raise Ecto.InvalidChangesetError, action: :update, changeset: changeset
+    end
+  end
+
+  @doc """
+  Soft-deletes all records matching the given query.
+  """
+  def soft_delete_all(repo, queryable, opts \\ []) do
+    if Keyword.get(opts, :cascade, true) do
+      soft_delete_all_with_cascade(repo, queryable, opts)
+    else
+      soft_delete_all_without_cascade(repo, queryable, opts)
+    end
+  end
+
+  defp soft_delete_all_without_cascade(repo, queryable, opts) do
+    query = Ecto.Queryable.to_query(queryable)
+    schema = root_schema(query)
+    now = DateTime.utc_now()
+    reason = Keyword.get(opts, :reason)
+
+    include_reason? =
+      is_binary(reason) and is_atom(schema) and schema_has_deletion_reason?(schema)
+
+    set =
+      if include_reason? do
+        [{@deleted_at_field, now}, {@deletion_reason_field, reason}]
+      else
+        [{@deleted_at_field, now}]
+      end
+
+    query
+    |> where([row], is_nil(field(row, ^@deleted_at_field)))
+    |> repo.update_all(set: set)
+  end
+
+  defp soft_delete_all_with_cascade(repo, queryable, opts) do
+    query = Ecto.Queryable.to_query(queryable)
+    schema = root_schema(query)
+
+    unless not is_nil(schema) and is_atom(schema) and function_exported?(schema, :__schema__, 1) do
+      raise ArgumentError,
+            "cascade delete requires a schema-backed query, got: #{inspect(queryable)}"
+    end
+
+    depth = Keyword.get(opts, :cascade_depth, 10)
+    visited = Keyword.get(opts, :_visited, MapSet.new())
+    skip = Keyword.get(opts, :skip_associations, [])
+
+    if depth <= 0 do
+      raise RuntimeError, "cascade depth limit reached (possible circular reference)"
+    end
+
+    if MapSet.member?(visited, schema) do
+      {0, nil}
+    else
+      visited = MapSet.put(visited, schema)
+      associations = get_cascade_associations(schema, skip)
+
+      for association <- associations do
+        cascade_to_association(repo, query, association, opts, depth, visited)
+      end
+
+      soft_delete_all_without_cascade(repo, query, opts)
+    end
+  end
+
+  @doc """
+  Soft-deletes a list of structs from the same schema in one SQL statement.
+  """
+  def soft_delete_list(_repo, []), do: {0, nil}
+
+  def soft_delete_list(repo, [%schema{} | _] = structs, opts \\ []) when is_atom(schema) do
+    ensure_same_schema!(structs, schema)
+
+    ids =
+      structs
+      |> Enum.map(&Map.fetch!(&1, pk_field!(schema)))
+      |> Enum.uniq()
+
+    soft_delete_ids(repo, schema, ids, opts)
+  end
+
+  @doc """
+  Soft-deletes all rows from `query_or_schema` whose primary key is in `ids`.
+  """
+  def soft_delete_ids(repo, query_or_schema, ids, opts \\ [])
+  def soft_delete_ids(_repo, _query_or_schema, [], _opts), do: {0, nil}
+
+  def soft_delete_ids(repo, query_or_schema, ids, opts) when is_list(ids) do
+    deleted_at = DateTime.utc_now()
+    query = Ecto.Queryable.to_query(query_or_schema)
+    primary_key = root_pk!(query)
+    schema = root_schema(query)
+    reason = Keyword.get(opts, :reason)
+
+    include_reason? =
+      is_binary(reason) and is_atom(schema) and schema_has_deletion_reason?(schema)
+
+    set =
+      if include_reason? do
+        [{@deleted_at_field, deleted_at}, {@deletion_reason_field, reason}]
+      else
+        [{@deleted_at_field, deleted_at}]
+      end
+
+    query
+    |> where(
+      [row],
+      is_nil(field(row, ^@deleted_at_field)) and field(row, ^primary_key) in ^Enum.uniq(ids)
+    )
+    |> repo.update_all(set: set)
+  end
+
+  defp get_cascade_associations(schema, skip) do
+    schema.__schema__(:associations)
+    |> Enum.map(&schema.__schema__(:association, &1))
+    |> Enum.filter(fn association ->
+      association.relationship in [:child, :one] and
+        association.field not in skip and
+        should_cascade?(association)
+    end)
+  end
+
+  defp should_cascade?(association) do
+    case Map.get(association, :on_delete) do
+      :delete_all -> true
+      _ -> false
+    end
+  end
+
+  defp should_hard_delete_cascade?(schema, association_field) do
+    if function_exported?(schema, :__hard_delete_on_cascade__, 0) do
+      association_field in schema.__hard_delete_on_cascade__()
+    else
+      false
+    end
+  end
+
+  defp cascade_to_association(repo, parent_query, association, opts, depth, visited) do
+    owner_schema = root_schema(parent_query)
+    related_schema = association.related
+    parent_key = association.owner_key
+    foreign_key = association.related_key
+
+    related_query =
+      from(row in related_schema,
+        where:
+          field(row, ^foreign_key) in subquery(
+            from(parent in parent_query, select: field(parent, ^parent_key))
+          )
+      )
+
+    if should_hard_delete_cascade?(owner_schema, association.field) do
+      repo.hard_delete_all(related_query)
+    else
+      cascade_opts =
+        opts
+        |> Keyword.put(:cascade_depth, depth - 1)
+        |> Keyword.put(:_visited, visited)
+
+      soft_delete_all_with_cascade(repo, related_query, cascade_opts)
+    end
+  end
+
+  defp ensure_same_schema!([first | rest], schema) do
+    unless is_struct(first, schema) and Enum.all?(rest, &is_struct(&1, schema)) do
+      raise ArgumentError, "mixed schemas not allowed in soft_delete_list/1"
+    end
+  end
+
+  defp pk_field!(schema) when is_atom(schema) and not is_nil(schema) do
+    case schema.__schema__(:primary_key) do
+      [field] -> field
+      [] -> raise ArgumentError, "schema #{inspect(schema)} has no primary key"
+      many -> raise ArgumentError, "composite primary keys (#{inspect(many)}) are not supported"
+    end
+  end
+
+  defp root_pk!(%Ecto.Query{from: %{source: {_, schema}}})
+       when is_atom(schema) and not is_nil(schema) do
+    pk_field!(schema)
+  end
+
+  defp root_pk!(_) do
+    raise ArgumentError, "query root must be a schema source to infer primary key"
+  end
+
+  defp root_schema(%Ecto.Query{from: %{source: {_, schema}}}) when is_atom(schema), do: schema
+  defp root_schema(_), do: nil
+
+  defp schema_has_deletion_reason?(schema), do: schema_has_field?(schema, @deletion_reason_field)
+
+  defp schema_has_field?(schema, field) when is_atom(schema) do
+    function_exported?(schema, :__schema__, 1) and field in schema.__schema__(:fields)
+  end
+
+  defp schema_has_field?(_schema, _field), do: false
+end

@@ -5,24 +5,38 @@ defmodule EctoLazarus.MixProject do
     [
       app: :ecto_lazarus,
       version: "0.1.0",
-      elixir: "~> 1.19",
+      elixir: "~> 1.18",
+      elixirc_paths: elixirc_paths(Mix.env()),
       start_permanent: Mix.env() == :prod,
+      description: description(),
+      package: package(),
+      docs: [
+        main: "readme",
+        extras: ["README.md"]
+      ],
       deps: deps()
     ]
   end
 
-  # Run "mix help compile.app" to learn about applications.
-  def application do
+  defp elixirc_paths(:test), do: ["lib", "test/support"]
+  defp elixirc_paths(_), do: ["lib"]
+
+  defp description do
+    "A safe soft-delete library for Elixir that enforces explicit soft and hard delete paths."
+  end
+
+  defp package do
     [
-      extra_applications: [:logger]
+      licenses: ["MIT"]
     ]
   end
 
-  # Run "mix help deps" to learn about dependencies.
   defp deps do
     [
-      # {:dep_from_hexpm, "~> 0.3.0"},
-      # {:dep_from_git, git: "https://github.com/elixir-lang/my_dep.git", tag: "0.1.0"}
+      {:ecto, "~> 3.13"},
+      {:ecto_sql, "~> 3.13", only: :test},
+      {:ecto_sqlite3, "~> 0.22", only: :test},
+      {:ex_doc, "~> 0.38", only: :dev, runtime: false}
     ]
   end
 end
