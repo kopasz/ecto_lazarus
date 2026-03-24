@@ -37,7 +37,6 @@ defmodule EctoLazarus.Schema do
   Options:
     * `:deleted_at_type` - field type for the deleted-at field (default: `:utc_datetime_usec`)
     * `:include_reason` - adds the deletion-reason field when true (default: `true`)
-    * `:reason_type` - field type for the deletion-reason field (default: `:string`)
   """
   defmacro soft_deletes(opts \\ []) do
     deleted_at_field = EctoLazarus.Config.deleted_at_field()
@@ -50,12 +49,11 @@ defmodule EctoLazarus.Schema do
 
       deleted_at_type = Keyword.get(opts, :deleted_at_type, :utc_datetime_usec)
       include_reason? = Keyword.get(opts, :include_reason, true)
-      reason_type = Keyword.get(opts, :reason_type, :string)
 
       field(unquote(deleted_at_field), deleted_at_type)
 
       if include_reason? do
-        field(unquote(deletion_reason_field), reason_type)
+        field(unquote(deletion_reason_field), :string)
       end
     end
   end

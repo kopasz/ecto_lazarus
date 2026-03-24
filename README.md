@@ -116,7 +116,6 @@ end
 # Defaults
 @soft_deletes_opts [
   include_reason: true,
-  reason_type: :string,
   deleted_at_type: :utc_datetime_usec
 ]
 ```
@@ -127,7 +126,6 @@ end
 # Defaults
 soft_deletes([
   include_reason: true,
-  reason_type: :string,
   deleted_at_type: :utc_datetime_usec
 ])
 ```
