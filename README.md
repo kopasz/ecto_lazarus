@@ -153,6 +153,17 @@ soft_deletes([
 ])
 ```
 
+### Repo configuration
+
+```elixir
+# Defaults
+config :my_app, MyApp.Repo,
+  migration_soft_deletes: [
+    include_reason: true,
+    deleted_at_type: :utc_datetime_usec
+  ]
+```
+
 See docs for configuration options
 
 ## Usage examples
