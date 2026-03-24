@@ -1,5 +1,7 @@
 # EctoLazarus
 
+A soft-delete library for Ecto/Elixir with guard rails.
+
 ## Motivation
 
 Soft deletion is one of those patterns that looks simple until a team has to live with it at scale. Across multiple teams and projects, I kept seeing the same class of bugs surface around deletion logic: records being hard-deleted accidentally, soft-deleted records leaking back into queries, and edge cases slipping through in more complex queries through subqueries, joins, and unions. The root problem was rarely the idea of soft deletion itself, but the lack of guard rails, explicit workflows, and documented conventions around how deletion should work. This package came out of that frustration: it aims to make safe deletion the default, reduce the number of ways developers can get it wrong, and make soft-delete behavior predictable even in large or unfamiliar codebases.
@@ -285,7 +287,7 @@ In case you'd like associations to be always hard-deleted during cascade operati
 @hard_delete_on_cascade [:account_tokens]
 
 schema "accounts" do
-  # Default: soft-deleted (EventEntry has deleted_at)
+  # Default: soft-deleted (Post has deleted_at)
   has_many :posts, Post, on_delete: :delete_all
 
   # Override: hard-deleted
@@ -337,7 +339,7 @@ You can use both attributes together. They control different deletion paths
 @hard_delete_on_replace [:audit_logs]
 
 schema "entries" do
-  # Hard-deleted on both parent delete AND replace
+  # Hard-deleted on both - parent delete AND replace
   has_many :audit_logs, AuditLog, on_delete: :delete_all, on_replace: :delete_if_exists
 
   # Hard-deleted on parent delete only, soft-deleted on replace
