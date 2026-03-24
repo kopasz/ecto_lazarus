@@ -1,5 +1,7 @@
 # EctoLazarus
 
+[![Elixir CI](https://github.com/kopasz/ecto_lazarus/actions/workflows/elixir.yml/badge.svg?branch=main)](https://github.com/kopasz/ecto_lazarus/actions/workflows/elixir.yml)
+
 A soft-delete library for Ecto/Elixir with guard rails.
 
 ## Motivation
