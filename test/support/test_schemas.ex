@@ -164,3 +164,14 @@ defmodule EctoLazarus.TestSchemas.BypassSchema do
     field(:label, :string)
   end
 end
+
+defmodule EctoLazarus.TestSchemas.CustomDeletedAtTypeRecord do
+  @moduledoc false
+  use EctoLazarus.TestSchema
+
+  schema "custom_deleted_at_type_records" do
+    field(:label, :string)
+
+    soft_deletes(deleted_at_type: :integer)
+  end
+end

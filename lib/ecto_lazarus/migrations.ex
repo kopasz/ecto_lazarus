@@ -15,6 +15,7 @@ defmodule EctoLazarus.Migrations do
   Adds soft-delete columns inside a migration block.
 
   Options:
+    * `:deleted_at_type` - column type for the deleted-at field (default: `:utc_datetime_usec`)
     * `:include_reason` - adds the deletion-reason field when true (default: `true`)
   """
   defmacro soft_deletes(opts \\ []) do
@@ -22,9 +23,11 @@ defmodule EctoLazarus.Migrations do
     deletion_reason_field = EctoLazarus.Config.deletion_reason_field()
 
     quote do
-      include_reason? = Keyword.get(unquote(opts), :include_reason, true)
+      opts = unquote(opts)
+      deleted_at_type = Keyword.get(opts, :deleted_at_type, :utc_datetime_usec)
+      include_reason? = Keyword.get(opts, :include_reason, true)
 
-      add(unquote(deleted_at_field), :utc_datetime_usec)
+      add(unquote(deleted_at_field), deleted_at_type)
 
       if include_reason? do
         add(unquote(deletion_reason_field), :text)

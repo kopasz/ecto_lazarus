@@ -73,5 +73,10 @@ defmodule EctoLazarus.TestRepo.Migrations.CreateSoftDeleteTables do
     create table(:bypass_only_records) do
       add(:label, :string)
     end
+
+    create table(:custom_deleted_at_type_records) do
+      add(:label, :string)
+      soft_deletes(deleted_at_type: :integer)
+    end
   end
 end

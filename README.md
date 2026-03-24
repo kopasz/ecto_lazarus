@@ -148,7 +148,8 @@ end
 ```elixir
 # Defaults
 soft_deletes([
-  include_reason: true
+  include_reason: true,
+  deleted_at_type: :utc_datetime_usec
 ])
 ```
 
