@@ -67,6 +67,9 @@ defmodule Lazarus.RepoSoftDeleteTest do
     %TestRating{} |> Ecto.Changeset.change(Map.merge(defaults, attrs)) |> Repo.insert!()
   end
 
+  defp normalize_bulk_return(nil), do: nil
+  defp normalize_bulk_return(rows) when is_list(rows), do: Enum.sort(rows)
+
   describe "base filtering on TestAuthor and TestLocation" do
     test "get/all hide soft-deleted authors by default; with_deleted opts in" do
       location = insert_location()
@@ -351,6 +354,76 @@ defmodule Lazarus.RepoSoftDeleteTest do
 
       assert Repo.all(from(author in TestAuthor, where: author.test_location_id == ^location2.id)) ==
                [author3]
+    end
+
+    test "soft_delete_all and hard_delete_all return {count, nil} without a select" do
+      soft_location = insert_location()
+      hard_location = insert_location()
+
+      insert_author(soft_location)
+      insert_author(soft_location)
+      insert_author(hard_location)
+      insert_author(hard_location)
+
+      assert Repo.soft_delete_all(
+               from(author in TestAuthor, where: author.test_location_id == ^soft_location.id)
+             ) == {2, nil}
+
+      assert Repo.hard_delete_all(
+               from(author in TestAuthor, where: author.test_location_id == ^hard_location.id)
+             ) == {2, nil}
+    end
+
+    test "soft_delete_all and hard_delete_all return selected rows when a select is supplied" do
+      soft_location = insert_location()
+      soft_control_location = insert_location()
+      hard_location = insert_location()
+      hard_control_location = insert_location()
+
+      for location <- [soft_location, soft_control_location, hard_location, hard_control_location] do
+        insert_author(location, %{name: "Alpha"})
+        insert_author(location, %{name: "Beta"})
+      end
+
+      soft_query =
+        from(author in TestAuthor,
+          where: author.test_location_id == ^soft_location.id,
+          select: author.name
+        )
+
+      soft_control_query =
+        from(author in TestAuthor,
+          where: author.test_location_id == ^soft_control_location.id,
+          select: author.name
+        )
+
+      assert {2, soft_returned} = Repo.soft_delete_all(soft_query)
+
+      assert {2, expected_soft_returned} =
+               Repo.update_all(soft_control_query, set: [deleted_at: DateTime.utc_now()])
+
+      assert normalize_bulk_return(soft_returned) ==
+               normalize_bulk_return(expected_soft_returned)
+
+      hard_query =
+        from(author in TestAuthor,
+          where: author.test_location_id == ^hard_location.id,
+          select: author.name
+        )
+
+      hard_control_query =
+        from(author in TestAuthor,
+          where: author.test_location_id == ^hard_control_location.id,
+          select: author.name
+        )
+
+      assert {2, hard_returned} = Repo.hard_delete_all(hard_query)
+
+      assert {2, expected_hard_returned} =
+               apply(Repo, :delete_all, [hard_control_query, [__hard_delete__: true]])
+
+      assert normalize_bulk_return(hard_returned) ==
+               normalize_bulk_return(expected_hard_returned)
     end
 
     test "hard_delete and hard_delete_all remove rows physically" do
