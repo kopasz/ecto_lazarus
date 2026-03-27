@@ -1,9 +1,9 @@
-defmodule EctoLazarus.MixProject do
+defmodule Lazarus.MixProject do
   use Mix.Project
 
   def project do
     [
-      app: :ecto_lazarus,
+      app: :lazarus,
       version: "0.1.0",
       elixir: "~> 1.18",
       elixirc_paths: elixirc_paths(Mix.env()),

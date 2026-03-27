@@ -1,4 +1,4 @@
-defmodule EctoLazarus.Schema do
+defmodule Lazarus.Schema do
   @moduledoc """
   Schema helpers for soft-delete-enabled Ecto schemas.
 
@@ -6,7 +6,7 @@ defmodule EctoLazarus.Schema do
 
       defmodule MyApp.Post do
         use Ecto.Schema
-        use EctoLazarus.Schema
+        use Lazarus.Schema
 
         schema "posts" do
           soft_deletes()
@@ -39,8 +39,8 @@ defmodule EctoLazarus.Schema do
     * `:include_reason` - adds the deletion-reason field when true (default: `true`)
   """
   defmacro soft_deletes(opts \\ []) do
-    deleted_at_field = EctoLazarus.Config.deleted_at_field()
-    deletion_reason_field = EctoLazarus.Config.deletion_reason_field()
+    deleted_at_field = Lazarus.Config.deleted_at_field()
+    deletion_reason_field = Lazarus.Config.deletion_reason_field()
 
     quote do
       opts =

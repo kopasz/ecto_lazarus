@@ -1,10 +1,10 @@
-defmodule EctoLazarus.Migrations do
+defmodule Lazarus.Migrations do
   @moduledoc """
   Migration helpers for adding soft-delete columns.
 
   Usage:
 
-      use EctoLazarus.Migrations
+      use Lazarus.Migrations
 
       alter table(:posts) do
         soft_deletes()
@@ -22,12 +22,12 @@ defmodule EctoLazarus.Migrations do
     * `:include_reason` - adds the deletion-reason field when true (default: `true`)
   """
   defmacro soft_deletes(opts \\ []) do
-    deleted_at_field = EctoLazarus.Config.deleted_at_field()
-    deletion_reason_field = EctoLazarus.Config.deletion_reason_field()
+    deleted_at_field = Lazarus.Config.deleted_at_field()
+    deletion_reason_field = Lazarus.Config.deletion_reason_field()
 
     quote do
       opts =
-        EctoLazarus.Config.migration_soft_deletes(Ecto.Migration.repo())
+        Lazarus.Config.migration_soft_deletes(Ecto.Migration.repo())
         |> Keyword.merge(unquote(opts))
 
       deleted_at_type = Keyword.get(opts, :deleted_at_type, :utc_datetime_usec)

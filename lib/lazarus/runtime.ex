@@ -1,13 +1,13 @@
-defmodule EctoLazarus.Runtime do
+defmodule Lazarus.Runtime do
   @moduledoc """
   Repo-agnostic soft-delete operations.
 
-  These functions power the Repo API injected by `use EctoLazarus`, but they
+  These functions power the Repo API injected by `use Lazarus`, but they
   can also be called directly if you want to pass a Repo module explicitly.
   """
 
   import Ecto.Query
-  alias EctoLazarus.Config
+  alias Lazarus.Config
 
   @doc """
   Soft-deletes a single Ecto schema struct by setting its deleted-at field.

@@ -1,10 +1,10 @@
-defmodule EctoLazarus.Query do
+defmodule Lazarus.Query do
   @moduledoc """
   Query helpers for filtering soft-deleted rows.
   """
 
   import Ecto.Query
-  alias EctoLazarus.Config
+  alias Lazarus.Config
 
   @doc """
   Recursively applies soft-delete filtering to a query unless

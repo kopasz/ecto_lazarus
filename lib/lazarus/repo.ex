@@ -1,12 +1,12 @@
-defmodule EctoLazarus.Repo do
+defmodule Lazarus.Repo do
   @moduledoc """
-  Repo integration for `EctoLazarus`.
+  Repo integration for `Lazarus`.
 
-  This module is usually used indirectly via `use EctoLazarus`.
+  This module is usually used indirectly via `use Lazarus`.
   """
 
   @doc """
-  Safely extends `prepare_query/3` after `EctoLazarus` has injected its
+  Safely extends `prepare_query/3` after `Lazarus` has injected its
   read-side soft-delete filtering.
   """
   defmacro extend_prepare_query(do: block) do
@@ -25,7 +25,7 @@ defmodule EctoLazarus.Repo do
     allow_override? = Keyword.get(opts, :allow_prepare_query_override, false)
     bypass_tables = Keyword.get(opts, :bypass_tables, [])
     bypass_schemas = Keyword.get(opts, :bypass_schemas, [])
-    deleted_at_field = EctoLazarus.Config.deleted_at_field()
+    deleted_at_field = Lazarus.Config.deleted_at_field()
 
     quote do
       @bypassed_ecto_modules [
@@ -36,22 +36,22 @@ defmodule EctoLazarus.Repo do
 
       @doc "Soft-deletes a single struct by setting the deleted-at field."
       def soft_delete(struct, opts \\ []) do
-        EctoLazarus.Runtime.soft_delete(__MODULE__, struct, opts)
+        Lazarus.Runtime.soft_delete(__MODULE__, struct, opts)
       end
 
       @doc "Soft-deletes a single struct by setting the deleted-at field (bang version)."
       def soft_delete!(struct, opts \\ []) do
-        EctoLazarus.Runtime.soft_delete!(__MODULE__, struct, opts)
+        Lazarus.Runtime.soft_delete!(__MODULE__, struct, opts)
       end
 
       @doc "Soft-deletes a list of structs by setting the deleted-at field."
       def soft_delete_list(structs, opts \\ []) do
-        EctoLazarus.Runtime.soft_delete_list(__MODULE__, structs, opts)
+        Lazarus.Runtime.soft_delete_list(__MODULE__, structs, opts)
       end
 
       @doc "Soft-deletes all rows matching a query by setting the deleted-at field."
       def soft_delete_all(queryable, opts \\ []) do
-        EctoLazarus.Runtime.soft_delete_all(__MODULE__, queryable, opts)
+        Lazarus.Runtime.soft_delete_all(__MODULE__, queryable, opts)
       end
 
       defoverridable delete: 1, delete: 2, delete!: 1, delete!: 2, delete_all: 1, delete_all: 2
@@ -180,7 +180,7 @@ defmodule EctoLazarus.Repo do
       def prepare_query(_operation, queryable, opts) do
         queryable
         |> Ecto.Queryable.to_query()
-        |> EctoLazarus.Query.deep_filter_soft_deleted(opts)
+        |> Lazarus.Query.deep_filter_soft_deleted(opts)
         |> then(&{&1, opts})
       end
 

@@ -1,4 +1,4 @@
-defmodule EctoLazarus.DataCase do
+defmodule Lazarus.DataCase do
   @moduledoc false
 
   use ExUnit.CaseTemplate
@@ -7,17 +7,17 @@ defmodule EctoLazarus.DataCase do
 
   using do
     quote do
-      alias EctoLazarus.TestRepo, as: Repo
+      alias Lazarus.TestRepo, as: Repo
 
       import Ecto
       import Ecto.Changeset
       import Ecto.Query
-      import EctoLazarus.DataCase
+      import Lazarus.DataCase
     end
   end
 
   setup tags do
-    owner = Sandbox.start_owner!(EctoLazarus.TestRepo, shared: not tags[:async])
+    owner = Sandbox.start_owner!(Lazarus.TestRepo, shared: not tags[:async])
     on_exit(fn -> Sandbox.stop_owner(owner) end)
     :ok
   end

@@ -1,6 +1,6 @@
-defmodule EctoLazarus.TestRepo.Migrations.CreateSoftDeleteTables do
+defmodule Lazarus.TestRepo.Migrations.CreateSoftDeleteTables do
   use Ecto.Migration
-  use EctoLazarus.Migrations
+  use Lazarus.Migrations
 
   def change do
     create table(:test_locations) do

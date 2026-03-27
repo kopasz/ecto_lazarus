@@ -1,4 +1,4 @@
-# EctoLazarus
+# Lazarus
 
 [![Elixir CI](https://github.com/kopasz/ecto_lazarus/actions/workflows/elixir.yml/badge.svg?branch=main)](https://github.com/kopasz/ecto_lazarus/actions/workflows/elixir.yml)
 
@@ -21,7 +21,7 @@ Soft deletion is one of those patterns that looks simple until a team has to liv
 ```elixir
 def deps do
   [
-    {:ecto_lazarus, "~> 0.1.0"}
+    {:lazarus, "~> 0.1.0"}
   ]
 end
 ```
@@ -33,36 +33,36 @@ end
 ```elixir
 defmodule MyApp.Repo do
   use Ecto.Repo, otp_app: :my_app, adapter: Ecto.Adapters.Postgres
-  use EctoLazarus
+  use Lazarus
 end
 ```
 
 ### Can be configured to bypass schemas and tables:
 
-You can list schema modules and table names that must perform real deletes (won't be intercepted by `EctoLazarus`)
+You can list schema modules and table names that must perform real deletes (won't be intercepted by `Lazarus`)
 
 ```elixir
-use EctoLazarus,
+use Lazarus,
   bypass_schemas: [Oban.Job],
   bypass_tables: ["oban_jobs", "oban_peers"]
 ```
 
 ### Custom `prepare_query/3`
 
-`EctoLazarus` injects its own `prepare_query/3` into your Repo so reads exclude soft-deleted rows by default. If your Repo also needs custom `prepare_query/3` logic, there are two supported approaches.
+`Lazarus` injects its own `prepare_query/3` into your Repo so reads exclude soft-deleted rows by default. If your Repo also needs custom `prepare_query/3` logic, there are two supported approaches.
 
 #### Preferred: extend the existing callback
 
-Use `EctoLazarus.extend_prepare_query` when you want to add extra query logic without replacing the library's soft-delete filtering:
+Use `Lazarus.extend_prepare_query` when you want to add extra query logic without replacing the library's soft-delete filtering:
 
 ```elixir
 defmodule MyApp.Repo do
   use Ecto.Repo, otp_app: :my_app, adapter: Ecto.Adapters.Postgres
-  use EctoLazarus
+  use Lazarus
 
   import Ecto.Query
 
-  EctoLazarus.extend_prepare_query do
+  Lazarus.extend_prepare_query do
     # ...
     # `op`, `query`, and `opts` available here
     # ...
@@ -71,7 +71,7 @@ defmodule MyApp.Repo do
 end
 ```
 
-The block runs after `super/3`, so `query` already includes `EctoLazarus` soft-delete filtering.
+The block runs after `super/3`, so `query` already includes `Lazarus` soft-delete filtering.
 
 #### Full override: `allow_prepare_query_override: true`
 
@@ -80,7 +80,7 @@ If you want to define `prepare_query/3` yourself, enable `allow_prepare_query_ov
 ```elixir
 defmodule MyApp.Repo do
   use Ecto.Repo, otp_app: :my_app, adapter: Ecto.Adapters.Postgres
-  use EctoLazarus, allow_prepare_query_override: true
+  use Lazarus, allow_prepare_query_override: true
 
   import Ecto.Query
 
@@ -97,7 +97,7 @@ end
 
 With this option enabled, your Repo can override the callback directly. Calling `super/3` keeps the soft-delete filtering in place before your custom logic runs.
 
-If you skip `super/3`, you replace `EctoLazarus` query preparation entirely, which usually means soft-deleted rows will no longer be filtered automatically. In most cases, `EctoLazarus.extend_prepare_query` is the safer option.
+If you skip `super/3`, you replace `Lazarus` query preparation entirely, which usually means soft-deleted rows will no longer be filtered automatically. In most cases, `Lazarus.extend_prepare_query` is the safer option.
 
 ## Wiring schemas
 
@@ -106,7 +106,7 @@ Use the schema helper to include `deleted_at` field and optional `reason_deleted
 ### Basic usage
 
 ```elixir
-use EctoLazarus.Schema
+use Lazarus.Schema
 schema "posts" do
   soft_deletes()
 end
@@ -139,7 +139,7 @@ See docs for configuration options
 ### Basic usage
 
 ```elixir
-use EctoLazarus.Migrations
+use Lazarus.Migrations
 create table(:my_table) do
   soft_deletes()
 end

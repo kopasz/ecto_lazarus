@@ -1,9 +1,9 @@
-defmodule EctoLazarus.TestMigrationRepo do
+defmodule Lazarus.TestMigrationRepo do
   @moduledoc false
 
   # We keep migrations on a dedicated repo so test bootstrapping does not
   # share SQLite connections with the sandboxed test repo.
   use Ecto.Repo,
-    otp_app: :ecto_lazarus,
+    otp_app: :lazarus,
     adapter: Ecto.Adapters.SQLite3
 end

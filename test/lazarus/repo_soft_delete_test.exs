@@ -1,13 +1,13 @@
 # credo:disable-for-this-file Credo.Check.Refactor.Apply
 
-defmodule EctoLazarus.RepoSoftDeleteTest do
-  use EctoLazarus.DataCase, async: false
+defmodule Lazarus.RepoSoftDeleteTest do
+  use Lazarus.DataCase, async: false
 
   import Ecto.Query
 
-  alias EctoLazarus.TestRepo, as: Repo
+  alias Lazarus.TestRepo, as: Repo
 
-  alias EctoLazarus.TestSchemas.{
+  alias Lazarus.TestSchemas.{
     BypassSchema,
     TestAccount,
     TestAuthor,
@@ -298,7 +298,7 @@ defmodule EctoLazarus.RepoSoftDeleteTest do
       author2 = insert_author(location)
       author3 = insert_author(location)
 
-      assert EctoLazarus.soft_delete_ids(Repo, TestAuthor, [author1.id, author3.id, author1.id]) ==
+      assert Lazarus.soft_delete_ids(Repo, TestAuthor, [author1.id, author3.id, author1.id]) ==
                {2, nil}
 
       remaining_ids = Repo.all(from(author in TestAuthor, select: author.id))
@@ -314,7 +314,7 @@ defmodule EctoLazarus.RepoSoftDeleteTest do
 
       scoped = from(author in TestAuthor, where: author.test_location_id == ^location1.id)
 
-      assert EctoLazarus.soft_delete_ids(Repo, scoped, [author1.id, author3.id]) == {1, nil}
+      assert Lazarus.soft_delete_ids(Repo, scoped, [author1.id, author3.id]) == {1, nil}
 
       assert Repo.aggregate(
                from(author in TestAuthor, where: author.test_location_id == ^location1.id),
@@ -328,8 +328,8 @@ defmodule EctoLazarus.RepoSoftDeleteTest do
     end
 
     test "soft_delete_ids and soft_delete_list handle empty inputs" do
-      assert EctoLazarus.soft_delete_ids(Repo, TestAuthor, []) == {0, nil}
-      assert EctoLazarus.Runtime.soft_delete_list(Repo, []) == {0, nil}
+      assert Lazarus.soft_delete_ids(Repo, TestAuthor, []) == {0, nil}
+      assert Lazarus.Runtime.soft_delete_list(Repo, []) == {0, nil}
     end
   end
 
@@ -701,16 +701,16 @@ defmodule EctoLazarus.RepoSoftDeleteTest do
 
   describe "direct helper edge cases" do
     test "deep_filter_soft_deleted returns non-query values unchanged" do
-      assert EctoLazarus.deep_filter_soft_deleted("not a query", []) == "not a query"
-      assert EctoLazarus.deep_filter_soft_deleted(nil, []) == nil
-      assert EctoLazarus.deep_filter_soft_deleted(%{foo: :bar}, []) == %{foo: :bar}
+      assert Lazarus.deep_filter_soft_deleted("not a query", []) == "not a query"
+      assert Lazarus.deep_filter_soft_deleted(nil, []) == nil
+      assert Lazarus.deep_filter_soft_deleted(%{foo: :bar}, []) == %{foo: :bar}
     end
 
     test "soft_delete_ids raises for raw table queries" do
       query = from(row in "raw_table", select: row.id)
 
       assert_raise ArgumentError, ~r/query root must be a schema source/, fn ->
-        EctoLazarus.soft_delete_ids(Repo, query, [1])
+        Lazarus.soft_delete_ids(Repo, query, [1])
       end
     end
   end

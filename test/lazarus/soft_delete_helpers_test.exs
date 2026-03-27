@@ -1,16 +1,16 @@
-defmodule EctoLazarus.ConfigMigrationRepo do
+defmodule Lazarus.ConfigMigrationRepo do
   @moduledoc false
 
   use Ecto.Repo,
-    otp_app: :ecto_lazarus,
+    otp_app: :lazarus,
     adapter: Ecto.Adapters.SQLite3
 end
 
-defmodule EctoLazarus.TestRepo.Migrations.CreateConfiguredSoftDeleteTable do
+defmodule Lazarus.TestRepo.Migrations.CreateConfiguredSoftDeleteTable do
   @moduledoc false
 
   use Ecto.Migration
-  use EctoLazarus.Migrations
+  use Lazarus.Migrations
 
   def change do
     create table(:configured_soft_delete_records) do
@@ -20,10 +20,10 @@ defmodule EctoLazarus.TestRepo.Migrations.CreateConfiguredSoftDeleteTable do
   end
 end
 
-defmodule EctoLazarus.SoftDeleteHelpersTest do
-  use EctoLazarus.DataCase, async: false
+defmodule Lazarus.SoftDeleteHelpersTest do
+  use Lazarus.DataCase, async: false
 
-  alias EctoLazarus.TestSchemas.CustomDeletedAtTypeRecord
+  alias Lazarus.TestSchemas.CustomDeletedAtTypeRecord
 
   test "schema helper uses the configured deleted_at type and fixed reason type" do
     assert CustomDeletedAtTypeRecord.__schema__(:type, :deleted_at) == :integer
@@ -38,12 +38,12 @@ defmodule EctoLazarus.SoftDeleteHelpersTest do
   end
 
   test "migration helper reads deleted_at_type and include_reason defaults from repo config" do
-    repo = EctoLazarus.ConfigMigrationRepo
+    repo = Lazarus.ConfigMigrationRepo
     db_dir = temp_db_dir("config_migration")
     db_path = Path.join(db_dir, "test.sqlite3")
 
     Application.put_env(
-      :ecto_lazarus,
+      :lazarus,
       repo,
       database: db_path,
       log: false,
@@ -57,7 +57,7 @@ defmodule EctoLazarus.SoftDeleteHelpersTest do
 
     on_exit(fn ->
       if Process.alive?(pid), do: repo.stop()
-      Application.delete_env(:ecto_lazarus, repo)
+      Application.delete_env(:lazarus, repo)
       File.rm_rf!(db_dir)
     end)
 
@@ -65,7 +65,7 @@ defmodule EctoLazarus.SoftDeleteHelpersTest do
       Ecto.Migrator.up(
         repo,
         1,
-        EctoLazarus.TestRepo.Migrations.CreateConfiguredSoftDeleteTable,
+        Lazarus.TestRepo.Migrations.CreateConfiguredSoftDeleteTable,
         log: false
       )
 

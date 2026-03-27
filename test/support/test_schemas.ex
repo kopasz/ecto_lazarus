@@ -1,22 +1,22 @@
-defmodule EctoLazarus.TestSchemas.TestLocation do
+defmodule Lazarus.TestSchemas.TestLocation do
   @moduledoc false
-  use EctoLazarus.TestSchema
+  use Lazarus.TestSchema
 
   schema "test_locations" do
     field(:address, :string)
 
-    has_many(:test_authors, EctoLazarus.TestSchemas.TestAuthor, on_delete: :delete_all)
+    has_many(:test_authors, Lazarus.TestSchemas.TestAuthor, on_delete: :delete_all)
 
     soft_deletes()
     timestamps()
   end
 end
 
-defmodule EctoLazarus.TestSchemas.TestAuthor do
+defmodule Lazarus.TestSchemas.TestAuthor do
   @moduledoc false
-  use EctoLazarus.TestSchema
+  use Lazarus.TestSchema
 
-  alias EctoLazarus.TestSchemas.TestLocation
+  alias Lazarus.TestSchemas.TestLocation
 
   schema "test_authors" do
     field(:name, :string)
@@ -29,53 +29,53 @@ defmodule EctoLazarus.TestSchemas.TestAuthor do
   end
 end
 
-defmodule EctoLazarus.TestSchemas.TestPost do
+defmodule Lazarus.TestSchemas.TestPost do
   @moduledoc false
-  use EctoLazarus.TestSchema
+  use Lazarus.TestSchema
 
   schema "test_posts" do
     field(:title, :string)
     field(:content, :string)
 
-    has_many(:test_comments, EctoLazarus.TestSchemas.TestComment, on_delete: :delete_all)
+    has_many(:test_comments, Lazarus.TestSchemas.TestComment, on_delete: :delete_all)
 
     soft_deletes()
     timestamps()
   end
 end
 
-defmodule EctoLazarus.TestSchemas.TestComment do
+defmodule Lazarus.TestSchemas.TestComment do
   @moduledoc false
-  use EctoLazarus.TestSchema
+  use Lazarus.TestSchema
 
   schema "test_comments" do
     field(:body, :string)
 
-    belongs_to(:test_post, EctoLazarus.TestSchemas.TestPost)
-    has_many(:test_ratings, EctoLazarus.TestSchemas.TestRating, on_delete: :delete_all)
+    belongs_to(:test_post, Lazarus.TestSchemas.TestPost)
+    has_many(:test_ratings, Lazarus.TestSchemas.TestRating, on_delete: :delete_all)
 
     soft_deletes()
     timestamps()
   end
 end
 
-defmodule EctoLazarus.TestSchemas.TestRating do
+defmodule Lazarus.TestSchemas.TestRating do
   @moduledoc false
-  use EctoLazarus.TestSchema
+  use Lazarus.TestSchema
 
   schema "test_ratings" do
     field(:score, :integer)
 
-    belongs_to(:test_comment, EctoLazarus.TestSchemas.TestComment)
+    belongs_to(:test_comment, Lazarus.TestSchemas.TestComment)
 
     soft_deletes()
     timestamps()
   end
 end
 
-defmodule EctoLazarus.TestSchemas.TestAccount do
+defmodule Lazarus.TestSchemas.TestAccount do
   @moduledoc false
-  use EctoLazarus.TestSchema
+  use Lazarus.TestSchema
 
   @hard_delete_on_cascade [:test_tokens]
 
@@ -83,14 +83,14 @@ defmodule EctoLazarus.TestSchemas.TestAccount do
     field(:email, :string)
     field(:name, :string)
 
-    has_many(:test_tokens, EctoLazarus.TestSchemas.TestToken, on_delete: :delete_all)
+    has_many(:test_tokens, Lazarus.TestSchemas.TestToken, on_delete: :delete_all)
 
     soft_deletes()
     timestamps()
   end
 end
 
-defmodule EctoLazarus.TestSchemas.TestToken do
+defmodule Lazarus.TestSchemas.TestToken do
   @moduledoc false
   use Ecto.Schema
 
@@ -100,27 +100,27 @@ defmodule EctoLazarus.TestSchemas.TestToken do
     field(:token, :string)
     field(:expires_at, :utc_datetime_usec)
 
-    belongs_to(:test_account, EctoLazarus.TestSchemas.TestAccount)
+    belongs_to(:test_account, Lazarus.TestSchemas.TestAccount)
 
     timestamps()
   end
 end
 
-defmodule EctoLazarus.TestSchemas.TestParent do
+defmodule Lazarus.TestSchemas.TestParent do
   @moduledoc false
-  use EctoLazarus.TestSchema
+  use Lazarus.TestSchema
 
   @hard_delete_on_replace [:hard_children]
 
   schema "test_parents" do
     field(:name, :string)
 
-    has_many(:soft_children, EctoLazarus.TestSchemas.TestChild,
+    has_many(:soft_children, Lazarus.TestSchemas.TestChild,
       on_replace: :delete_if_exists,
       foreign_key: :parent_id
     )
 
-    has_many(:hard_children, EctoLazarus.TestSchemas.TestChild,
+    has_many(:hard_children, Lazarus.TestSchemas.TestChild,
       on_replace: :delete_if_exists,
       foreign_key: :parent_hard_id
     )
@@ -137,15 +137,15 @@ defmodule EctoLazarus.TestSchemas.TestParent do
   end
 end
 
-defmodule EctoLazarus.TestSchemas.TestChild do
+defmodule Lazarus.TestSchemas.TestChild do
   @moduledoc false
-  use EctoLazarus.TestSchema
+  use Lazarus.TestSchema
 
   schema "test_children" do
     field(:name, :string)
 
-    belongs_to(:parent, EctoLazarus.TestSchemas.TestParent)
-    belongs_to(:parent_hard, EctoLazarus.TestSchemas.TestParent)
+    belongs_to(:parent, Lazarus.TestSchemas.TestParent)
+    belongs_to(:parent_hard, Lazarus.TestSchemas.TestParent)
 
     soft_deletes()
     timestamps()
@@ -156,7 +156,7 @@ defmodule EctoLazarus.TestSchemas.TestChild do
   end
 end
 
-defmodule EctoLazarus.TestSchemas.BypassSchema do
+defmodule Lazarus.TestSchemas.BypassSchema do
   @moduledoc false
   use Ecto.Schema
 
@@ -165,9 +165,9 @@ defmodule EctoLazarus.TestSchemas.BypassSchema do
   end
 end
 
-defmodule EctoLazarus.TestSchemas.CustomDeletedAtTypeRecord do
+defmodule Lazarus.TestSchemas.CustomDeletedAtTypeRecord do
   @moduledoc false
-  use EctoLazarus.TestSchema
+  use Lazarus.TestSchema
 
   schema "custom_deleted_at_type_records" do
     field(:label, :string)

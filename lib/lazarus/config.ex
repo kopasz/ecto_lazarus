@@ -1,4 +1,4 @@
-defmodule EctoLazarus.Config do
+defmodule Lazarus.Config do
   @moduledoc false
 
   @deleted_at_field :deleted_at

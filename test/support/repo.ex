@@ -1,9 +1,9 @@
-defmodule EctoLazarus.TestRepo do
+defmodule Lazarus.TestRepo do
   use Ecto.Repo,
-    otp_app: :ecto_lazarus,
+    otp_app: :lazarus,
     adapter: Ecto.Adapters.SQLite3
 
-  use EctoLazarus,
-    bypass_schemas: [EctoLazarus.TestSchemas.BypassSchema],
+  use Lazarus,
+    bypass_schemas: [Lazarus.TestSchemas.BypassSchema],
     bypass_tables: ["bypass_only_records"]
 end
