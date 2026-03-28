@@ -28,6 +28,9 @@ defmodule Lazarus.Repo do
     deleted_at_field = Lazarus.Config.deleted_at_field()
 
     quote do
+      @bypass_schemas unquote(bypass_schemas)
+      @bypass_tables unquote(bypass_tables)
+
       @bypassed_ecto_modules [
         Ecto.Association.Has,
         Ecto.Association.BelongsTo,
@@ -188,19 +191,30 @@ defmodule Lazarus.Repo do
         defoverridable prepare_query: 3
       end
 
-      defp __bypass_soft_delete__(%{__struct__: schema}) when schema in unquote(bypass_schemas),
+      defp __bypass_soft_delete__(%{__struct__: schema}) when schema in @bypass_schemas,
         do: true
 
       defp __bypass_soft_delete__(%Ecto.Changeset{data: %{__struct__: schema}})
-           when schema in unquote(bypass_schemas),
+           when schema in @bypass_schemas,
            do: true
 
-      defp __bypass_soft_delete__(%Ecto.Query{from: %{source: {table, _schema}}})
-           when is_binary(table) and table in unquote(bypass_tables),
-           do: true
+      defp __bypass_soft_delete__(%Ecto.Query{from: %{source: {table, schema}}})
+           when is_binary(table) do
+        table in @bypass_tables or
+          schema in @bypass_schemas or
+          __bypass_schema_source__(table)
+      end
 
-      defp __bypass_soft_delete__(schema) when schema in unquote(bypass_schemas), do: true
+      defp __bypass_soft_delete__(schema) when schema in @bypass_schemas, do: true
       defp __bypass_soft_delete__(_other), do: false
+
+      defp __bypass_schema_source__(table) do
+        Enum.any?(@bypass_schemas, fn schema ->
+          Code.ensure_loaded?(schema) and
+            function_exported?(schema, :__schema__, 1) and
+            schema.__schema__(:source) == table
+        end)
+      end
 
       defp __from_ecto_association__ do
         stacktrace = Process.info(self(), :current_stacktrace) |> elem(1)

@@ -524,9 +524,43 @@ defmodule Lazarus.RepoSoftDeleteTest do
   end
 
   describe "bypass whitelists and nested preload options" do
-    test "bypassed schemas and tables can still use delete_all" do
-      _record = %BypassSchema{label: "schema"} |> Repo.insert!()
+    test "bypassed schemas allow delete and delete! for structs and changesets" do
+      struct_record = %BypassSchema{label: "struct"} |> Repo.insert!()
+      changeset_record = %BypassSchema{label: "changeset"} |> Repo.insert!()
+      bang_struct_record = %BypassSchema{label: "bang struct"} |> Repo.insert!()
+      bang_changeset_record = %BypassSchema{label: "bang changeset"} |> Repo.insert!()
+
+      assert {:ok, %BypassSchema{id: struct_id}} = apply(Repo, :delete, [struct_record])
+
+      assert {:ok, %BypassSchema{id: changeset_id}} =
+               apply(Repo, :delete, [Ecto.Changeset.change(changeset_record)])
+
+      assert %BypassSchema{id: bang_struct_id} = apply(Repo, :delete!, [bang_struct_record])
+
+      assert %BypassSchema{id: bang_changeset_id} =
+               apply(Repo, :delete!, [Ecto.Changeset.change(bang_changeset_record)])
+
+      assert Repo.get(BypassSchema, struct_id) == nil
+      assert Repo.get(BypassSchema, changeset_id) == nil
+      assert Repo.get(BypassSchema, bang_struct_id) == nil
+      assert Repo.get(BypassSchema, bang_changeset_id) == nil
+    end
+
+    test "bypassed schemas cover schema-backed queries and tables cover schema-less ones" do
+      schema_query_record = %BypassSchema{label: "schema query"} |> Repo.insert!()
+      schema_source_record = %BypassSchema{label: "schema source"} |> Repo.insert!()
+      _schema_module_record = %BypassSchema{label: "schema module"} |> Repo.insert!()
       Repo.insert_all("bypass_only_records", [%{label: "table"}])
+
+      assert apply(Repo, :delete_all, [
+               from(row in BypassSchema, where: row.id == ^schema_query_record.id)
+             ]) == {1, nil}
+
+      assert apply(Repo, :delete_all, [
+               from(row in "bypass_schema_records",
+                 where: field(row, :id) == ^schema_source_record.id
+               )
+             ]) == {1, nil}
 
       assert apply(Repo, :delete_all, [BypassSchema]) == {1, nil}
       assert apply(Repo, :delete_all, [from(row in "bypass_only_records")]) == {1, nil}
