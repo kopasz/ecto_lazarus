@@ -245,7 +245,7 @@ defmodule Lazarus.RepoSoftDeleteTest do
   end
 
   describe "joins" do
-    test "joined sources are not auto-filtered unless the join predicate is explicit" do
+    test "schema-backed inner joins are filtered by default and with_deleted opts in" do
       location = insert_location()
       gone = insert_author(location, %{deleted_at: now()})
       kept = insert_author(location)
@@ -257,19 +257,75 @@ defmodule Lazarus.RepoSoftDeleteTest do
           select: author.id
         )
         |> Repo.all()
-        |> Enum.sort()
 
-      assert ids == Enum.sort([gone.id, kept.id])
+      assert ids == [kept.id]
 
-      filtered_ids =
+      ids_with_deleted =
         from(location in TestLocation,
           join: author in assoc(location, :test_authors),
-          where: location.id == ^location.id and is_nil(author.deleted_at),
+          where: location.id == ^location.id,
+          select: author.id
+        )
+        |> Repo.all(with_deleted: true)
+        |> Enum.sort()
+
+      assert ids_with_deleted == Enum.sort([gone.id, kept.id])
+    end
+
+    test "left joins preserve outer-join semantics when filtering joined sources" do
+      location_without_authors = insert_location()
+      location_with_deleted_author = insert_location()
+      location_with_active_author = insert_location()
+
+      _gone = insert_author(location_with_deleted_author, %{deleted_at: now()})
+      _kept = insert_author(location_with_active_author)
+
+      query =
+        from(location in TestLocation,
+          left_join: author in assoc(location, :test_authors),
+          where: is_nil(author.id),
+          select: location.id
+        )
+
+      ids = Repo.all(query) |> Enum.sort()
+
+      assert ids ==
+               Enum.sort([location_without_authors.id, location_with_deleted_author.id])
+
+      ids_with_deleted = Repo.all(query, with_deleted: true)
+
+      assert ids_with_deleted == [location_without_authors.id]
+    end
+
+    test "joined subqueries inherit soft-delete filtering" do
+      location = insert_location()
+      gone = insert_author(location, %{deleted_at: now()})
+      kept = insert_author(location)
+
+      author_subquery = from(author in TestAuthor, select: author)
+
+      ids =
+        from(location in TestLocation,
+          join: author in subquery(author_subquery),
+          on: author.test_location_id == location.id,
+          where: location.id == ^location.id,
           select: author.id
         )
         |> Repo.all()
 
-      assert filtered_ids == [kept.id]
+      assert ids == [kept.id]
+
+      ids_with_deleted =
+        from(location in TestLocation,
+          join: author in subquery(author_subquery),
+          on: author.test_location_id == location.id,
+          where: location.id == ^location.id,
+          select: author.id
+        )
+        |> Repo.all(with_deleted: true)
+        |> Enum.sort()
+
+      assert ids_with_deleted == Enum.sort([gone.id, kept.id])
     end
   end
 
