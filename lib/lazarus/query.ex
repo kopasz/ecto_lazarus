@@ -12,16 +12,16 @@ defmodule Lazarus.Query do
   """
   def deep_filter_soft_deleted(%Ecto.Query{} = query, opts) do
     query
-    |> maybe_filter_root(opts)
-    |> maybe_recurse_from(opts)
-    |> maybe_filter_joins(opts)
-    |> maybe_recurse_wheres(opts)
-    |> maybe_recurse_unions(opts)
+    |> filter_root_source(opts)
+    |> recurse_from_subquery(opts)
+    |> recurse_expr_list(:wheres, opts)
+    |> recurse_combination_queries(opts)
+    |> filter_join_sources(opts)
   end
 
   def deep_filter_soft_deleted(other, _opts), do: other
 
-  defp maybe_filter_root(%Ecto.Query{from: %{source: {_, schema}}} = query, opts)
+  defp filter_root_source(%Ecto.Query{from: %{source: {_, schema}}} = query, opts)
        when is_atom(schema) do
     cond do
       opts[:with_deleted] ->
@@ -36,18 +36,50 @@ defmodule Lazarus.Query do
     end
   end
 
-  defp maybe_filter_root(query, _opts), do: query
+  defp filter_root_source(query, _opts), do: query
 
-  defp maybe_recurse_from(
-         %Ecto.Query{from: %{source: %Ecto.SubQuery{query: inner}}} = query,
+  defp recurse_from_subquery(
+         %Ecto.Query{from: %{source: %Ecto.SubQuery{} = source}} = query,
          opts
        ) do
-    put_in(query.from.source.query, deep_filter_soft_deleted(inner, opts))
+    %{query | from: %{query.from | source: recurse_subquery(source, opts)}}
   end
 
-  defp maybe_recurse_from(query, _opts), do: query
+  defp recurse_from_subquery(query, _opts), do: query
 
-  defp maybe_filter_joins(%Ecto.Query{joins: joins} = query, opts)
+  defp recurse_expr_list(%Ecto.Query{} = query, field, opts) do
+    case Map.get(query, field) do
+      exprs when is_list(exprs) and exprs != [] ->
+        Map.put(query, field, Enum.map(exprs, &recurse_expr_subqueries(&1, opts)))
+
+      _ ->
+        query
+    end
+  end
+
+  defp recurse_combination_queries(%Ecto.Query{combinations: combinations} = query, opts)
+       when is_list(combinations) and combinations != [] do
+    new_combinations =
+      Enum.map(combinations, fn
+        {operation, %Ecto.Query{} = inner_query} ->
+          {operation, recurse_query(inner_query, opts)}
+      end)
+
+    %{query | combinations: new_combinations}
+  end
+
+  defp recurse_combination_queries(query, _opts), do: query
+
+  defp recurse_expr_subqueries(%{subqueries: subqueries} = expr, opts)
+       when is_list(subqueries) and subqueries != [] do
+    %{expr | subqueries: Enum.map(subqueries, &recurse_subquery(&1, opts))}
+  end
+
+  defp recurse_expr_subqueries(expr, _opts), do: expr
+
+  # Joined soft-delete predicates live in `on` so outer joins keep their
+  # semantics while hiding soft-deleted joined rows.
+  defp filter_join_sources(%Ecto.Query{joins: joins} = query, opts)
        when is_list(joins) and joins != [] do
     initial_schemas = [source_schema(query.from.source)]
 
@@ -55,35 +87,32 @@ defmodule Lazarus.Query do
       joins
       |> Enum.with_index(1)
       |> Enum.map_reduce(initial_schemas, fn {join, join_ix}, schemas ->
-        join = maybe_recurse_join_source(join, opts)
-        schema = join_schema(join, schemas)
-        join = maybe_filter_join(join, schema, join_ix, opts)
+        join = recurse_join_source(join, opts)
+        schema = resolve_join_schema(join, schemas)
+        join = filter_join_source(join, schema, join_ix, opts)
         {join, schemas ++ [schema]}
       end)
 
     %{query | joins: new_joins}
   end
 
-  defp maybe_filter_joins(query, _opts), do: query
+  defp filter_join_sources(query, _opts), do: query
 
-  defp maybe_recurse_join_source(
-         %Ecto.Query.JoinExpr{source: %Ecto.SubQuery{query: inner}} = join,
-         opts
-       ) do
-    put_in(join.source.query, deep_filter_soft_deleted(inner, opts))
+  defp recurse_join_source(%Ecto.Query.JoinExpr{source: %Ecto.SubQuery{} = source} = join, opts) do
+    %{join | source: recurse_subquery(source, opts)}
   end
 
-  defp maybe_recurse_join_source(join, _opts), do: join
+  defp recurse_join_source(join, _opts), do: join
 
-  defp maybe_filter_join(join, schema, join_ix, opts) do
+  defp filter_join_source(join, schema, join_ix, opts) do
     if opts[:with_deleted] do
       join
     else
-      maybe_filter_join_without_with_deleted(join, schema, join_ix)
+      filter_join_source_without_with_deleted(join, schema, join_ix)
     end
   end
 
-  defp maybe_filter_join_without_with_deleted(
+  defp filter_join_source_without_with_deleted(
          %Ecto.Query.JoinExpr{qual: qual} = join,
          _schema,
          _join_ix
@@ -91,7 +120,7 @@ defmodule Lazarus.Query do
        when qual in [:cross, :cross_lateral],
        do: join
 
-  defp maybe_filter_join_without_with_deleted(join, schema, join_ix) do
+  defp filter_join_source_without_with_deleted(join, schema, join_ix) do
     if schema_has_deleted_at?(schema) do
       add_soft_delete_predicate_to_join(join, join_ix)
     else
@@ -99,19 +128,11 @@ defmodule Lazarus.Query do
     end
   end
 
-  defp add_soft_delete_predicate_to_join(%Ecto.Query.JoinExpr{on: on} = join, join_ix) do
-    deleted_at_field = deleted_at_field()
+  defp resolve_join_schema(%Ecto.Query.JoinExpr{source: {_, schema}}, _schemas)
+       when is_atom(schema),
+       do: schema
 
-    deleted_at_expr = {{:., [], [{:&, [], [join_ix]}, deleted_at_field]}, [], []}
-    predicate = {:is_nil, [], [deleted_at_expr]}
-
-    %{join | on: %{on | expr: {:and, [], [on.expr, predicate]}}}
-  end
-
-  defp join_schema(%Ecto.Query.JoinExpr{source: {_, schema}}, _schemas) when is_atom(schema),
-    do: schema
-
-  defp join_schema(%Ecto.Query.JoinExpr{assoc: {parent_ix, assoc_name}}, schemas)
+  defp resolve_join_schema(%Ecto.Query.JoinExpr{assoc: {parent_ix, assoc_name}}, schemas)
        when is_integer(parent_ix) do
     with parent_schema when is_atom(parent_schema) <- Enum.at(schemas, parent_ix),
          true <- function_exported?(parent_schema, :__schema__, 2),
@@ -123,43 +144,22 @@ defmodule Lazarus.Query do
     end
   end
 
-  defp join_schema(_join, _schemas), do: nil
+  defp resolve_join_schema(_join, _schemas), do: nil
 
-  defp maybe_recurse_wheres(%Ecto.Query{wheres: wheres} = query, opts)
-       when is_list(wheres) and wheres != [] do
-    new_wheres =
-      Enum.map(wheres, fn
-        %Ecto.Query.BooleanExpr{subqueries: subqueries} = expr
-        when is_list(subqueries) and subqueries != [] ->
-          new_subqueries =
-            Enum.map(subqueries, fn
-              %Ecto.SubQuery{query: inner} = subquery ->
-                %{subquery | query: deep_filter_soft_deleted(inner, opts)}
-            end)
-
-          %{expr | subqueries: new_subqueries}
-
-        expr ->
-          expr
-      end)
-
-    %{query | wheres: new_wheres}
+  defp recurse_subquery(%Ecto.SubQuery{query: inner} = subquery, opts) do
+    %{subquery | query: recurse_query(inner, opts)}
   end
 
-  defp maybe_recurse_wheres(query, _opts), do: query
+  defp recurse_query(%Ecto.Query{} = query, opts), do: deep_filter_soft_deleted(query, opts)
 
-  defp maybe_recurse_unions(%Ecto.Query{combinations: combinations} = query, opts)
-       when is_list(combinations) and combinations != [] do
-    new_combinations =
-      Enum.map(combinations, fn
-        {operation, %Ecto.Query{} = inner_query} ->
-          {operation, deep_filter_soft_deleted(inner_query, opts)}
-      end)
+  defp add_soft_delete_predicate_to_join(%Ecto.Query.JoinExpr{on: on} = join, join_ix) do
+    deleted_at_field = deleted_at_field()
 
-    %{query | combinations: new_combinations}
+    deleted_at_expr = {{:., [], [{:&, [], [join_ix]}, deleted_at_field]}, [], []}
+    predicate = {:is_nil, [], [deleted_at_expr]}
+
+    %{join | on: %{on | expr: {:and, [], [on.expr, predicate]}}}
   end
-
-  defp maybe_recurse_unions(query, _opts), do: query
 
   defp source_schema({_, schema}) when is_atom(schema), do: schema
   defp source_schema(%Ecto.SubQuery{query: inner}), do: source_schema(inner.from.source)
