@@ -1,11 +1,3 @@
-defmodule Lazarus.ConfigMigrationRepo do
-  @moduledoc false
-
-  use Ecto.Repo,
-    otp_app: :lazarus,
-    adapter: Ecto.Adapters.SQLite3
-end
-
 defmodule Lazarus.TestRepo.Migrations.CreateConfiguredSoftDeleteTable do
   @moduledoc false
 
@@ -33,63 +25,58 @@ defmodule Lazarus.SoftDeleteHelpersTest do
   test "migration helper uses the per-call deleted_at type and fixed reason column type" do
     columns = table_columns(Repo, "custom_deleted_at_type_records")
 
-    assert columns["deleted_at"] == "INTEGER"
-    assert columns["deletion_reason"] == "TEXT"
+    assert columns["deleted_at"] == "integer"
+    assert columns["deletion_reason"] == "text"
   end
 
   test "migration helper reads deleted_at_type and include_reason defaults from repo config" do
     repo = Lazarus.ConfigMigrationRepo
-    db_dir = temp_db_dir("config_migration")
-    db_path = Path.join(db_dir, "test.sqlite3")
+    base_config = Application.fetch_env!(:lazarus, repo)
+
+    repo_config =
+      Keyword.put(
+        base_config,
+        :migration_soft_deletes,
+        deleted_at_type: :integer,
+        include_reason: false
+      )
 
     Application.put_env(
       :lazarus,
       repo,
-      database: db_path,
-      log: false,
-      foreign_keys: :on,
-      pool_size: 1,
-      migration_soft_deletes: [deleted_at_type: :integer, include_reason: false]
+      repo_config
     )
 
-    {:ok, pid} = repo.start_link()
-    Process.unlink(pid)
-
     on_exit(fn ->
-      if Process.alive?(pid), do: repo.stop()
-      Application.delete_env(:lazarus, repo)
-      File.rm_rf!(db_dir)
+      Application.put_env(:lazarus, repo, base_config)
     end)
 
-    :ok =
-      Ecto.Migrator.up(
-        repo,
-        1,
-        Lazarus.TestRepo.Migrations.CreateConfiguredSoftDeleteTable,
+    {:ok, _pid} = repo.start_link()
+
+    _ =
+      Ecto.Migrator.up(repo, 1, Lazarus.TestRepo.Migrations.CreateConfiguredSoftDeleteTable,
         log: false
       )
 
     columns = table_columns(repo, "configured_soft_delete_records")
 
-    assert columns["deleted_at"] == "INTEGER"
+    assert columns["deleted_at"] == "integer"
     refute Map.has_key?(columns, "deletion_reason")
   end
 
   defp table_columns(repo, table_name) do
     %{rows: rows} =
-      Ecto.Adapters.SQL.query!(repo, "PRAGMA table_info('#{table_name}')", [])
+      Ecto.Adapters.SQL.query!(
+        repo,
+        """
+        SELECT column_name, data_type
+        FROM information_schema.columns
+        WHERE table_schema = current_schema()
+          AND table_name = $1
+        """,
+        [table_name]
+      )
 
-    Map.new(rows, fn [_cid, name, type, _notnull, _default, _pk] ->
-      {name, type}
-    end)
-  end
-
-  defp temp_db_dir(prefix) do
-    run_id =
-      "#{prefix}_#{System.system_time(:microsecond)}_#{System.unique_integer([:positive, :monotonic])}"
-
-    db_dir = Path.join(System.tmp_dir!(), run_id)
-    File.mkdir_p!(db_dir)
-    db_dir
+    Map.new(rows, fn [name, type] -> {name, type} end)
   end
 end

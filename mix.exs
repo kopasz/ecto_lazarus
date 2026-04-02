@@ -14,6 +14,7 @@ defmodule Lazarus.MixProject do
         main: "readme",
         extras: ["README.md"]
       ],
+      aliases: aliases(),
       deps: deps()
     ]
   end
@@ -35,8 +36,14 @@ defmodule Lazarus.MixProject do
     [
       {:ecto, "~> 3.13"},
       {:ecto_sql, "~> 3.13", only: :test},
-      {:ecto_sqlite3, "~> 0.22", only: :test},
+      {:postgrex, ">= 0.0.0", only: :test},
       {:ex_doc, "~> 0.38", only: :dev, runtime: false}
+    ]
+  end
+
+  defp aliases do
+    [
+      test: ["ecto.create --quiet", "test"]
     ]
   end
 end

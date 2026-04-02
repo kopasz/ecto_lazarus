@@ -387,14 +387,14 @@ defmodule Lazarus.RepoSoftDeleteTest do
         )
 
       assert Repo.all(query)
-             |> Map.new(&{&1.id, &1.has_authors == 1}) == %{
+             |> Map.new(&{&1.id, projected_bool(&1.has_authors)}) == %{
                location_with_deleted_author.id => false,
                location_with_active_author.id => true,
                location_without_authors.id => false
              }
 
       assert Repo.all(query, with_deleted: true)
-             |> Map.new(&{&1.id, &1.has_authors == 1}) == %{
+             |> Map.new(&{&1.id, projected_bool(&1.has_authors)}) == %{
                location_with_deleted_author.id => true,
                location_with_active_author.id => true,
                location_without_authors.id => false
