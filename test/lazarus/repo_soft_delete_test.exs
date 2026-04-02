@@ -69,6 +69,7 @@ defmodule Lazarus.RepoSoftDeleteTest do
 
   defp normalize_bulk_return(nil), do: nil
   defp normalize_bulk_return(rows) when is_list(rows), do: Enum.sort(rows)
+  defp projected_bool(value), do: value in [true, 1]
 
   describe "base filtering on TestAuthor and TestLocation" do
     test "get/all hide soft-deleted authors by default; with_deleted opts in" do
@@ -326,6 +327,201 @@ defmodule Lazarus.RepoSoftDeleteTest do
         |> Enum.sort()
 
       assert ids_with_deleted == Enum.sort([gone.id, kept.id])
+    end
+  end
+
+  describe "additional query containers" do
+    test "order_by subqueries are filtered by default and with_deleted opts in" do
+      location_with_active_author = insert_location()
+      _location_without_authors = insert_location()
+      location_with_deleted_author = insert_location()
+
+      _kept = insert_author(location_with_active_author)
+      _gone = insert_author(location_with_deleted_author, %{deleted_at: now()})
+
+      query =
+        from(location in TestLocation,
+          as: :location,
+          order_by: [
+            desc:
+              exists(
+                from(author in TestAuthor,
+                  where: author.test_location_id == parent_as(:location).id,
+                  select: 1
+                )
+              ),
+            desc: location.id
+          ],
+          select: location.id,
+          limit: 2
+        )
+
+      assert Repo.all(query) == [location_with_active_author.id, location_with_deleted_author.id]
+
+      assert Repo.all(query, with_deleted: true) ==
+               [location_with_deleted_author.id, location_with_active_author.id]
+    end
+
+    test "select subqueries are filtered by default and with_deleted opts in" do
+      location_with_deleted_author = insert_location()
+      location_with_active_author = insert_location()
+      location_without_authors = insert_location()
+
+      _gone = insert_author(location_with_deleted_author, %{deleted_at: now()})
+      _kept = insert_author(location_with_active_author)
+
+      query =
+        from(location in TestLocation,
+          as: :location,
+          order_by: location.id,
+          select: %{
+            id: location.id,
+            has_authors:
+              exists(
+                from(author in TestAuthor,
+                  where: author.test_location_id == parent_as(:location).id,
+                  select: 1
+                )
+              )
+          }
+        )
+
+      assert Repo.all(query)
+             |> Map.new(&{&1.id, &1.has_authors == 1}) == %{
+               location_with_deleted_author.id => false,
+               location_with_active_author.id => true,
+               location_without_authors.id => false
+             }
+
+      assert Repo.all(query, with_deleted: true)
+             |> Map.new(&{&1.id, &1.has_authors == 1}) == %{
+               location_with_deleted_author.id => true,
+               location_with_active_author.id => true,
+               location_without_authors.id => false
+             }
+    end
+
+    test "group_by subqueries are filtered by default and with_deleted opts in" do
+      location_with_deleted_author = insert_location()
+      location_with_active_author = insert_location()
+      _location_without_authors = insert_location()
+
+      _gone = insert_author(location_with_deleted_author, %{deleted_at: now()})
+      _kept = insert_author(location_with_active_author)
+
+      has_authors_query =
+        from(author in TestAuthor,
+          where: author.test_location_id == parent_as(:location).id,
+          select: 1
+        )
+
+      query =
+        from(location in TestLocation,
+          as: :location,
+          group_by: exists(has_authors_query),
+          order_by: [asc: exists(has_authors_query)],
+          select: {exists(has_authors_query), count(location.id)}
+        )
+
+      assert Repo.all(query)
+             |> Map.new(fn {flag, count} -> {projected_bool(flag), count} end) == %{
+               false => 2,
+               true => 1
+             }
+
+      assert Repo.all(query, with_deleted: true)
+             |> Map.new(fn {flag, count} -> {projected_bool(flag), count} end) == %{
+               false => 1,
+               true => 2
+             }
+    end
+
+    test "having subqueries are filtered by default and with_deleted opts in" do
+      location_with_deleted_author = insert_location()
+      location_with_active_author = insert_location()
+      _location_without_authors = insert_location()
+
+      _gone = insert_author(location_with_deleted_author, %{deleted_at: now()})
+      _kept = insert_author(location_with_active_author)
+
+      query =
+        from(location in TestLocation,
+          as: :location,
+          group_by: location.id,
+          having:
+            exists(
+              from(author in TestAuthor,
+                where: author.test_location_id == parent_as(:location).id,
+                select: 1
+              )
+            ),
+          select: location.id
+        )
+
+      assert Repo.all(query) == [location_with_active_author.id]
+
+      assert Repo.all(query, with_deleted: true) |> Enum.sort() ==
+               Enum.sort([location_with_deleted_author.id, location_with_active_author.id])
+    end
+
+    test "cte queries are filtered by default and with_deleted opts in" do
+      location = insert_location()
+      gone = insert_author(location, %{deleted_at: now()})
+      kept = insert_author(location)
+
+      cte =
+        from(author in TestAuthor,
+          select: %{id: author.id}
+        )
+
+      query =
+        from(row in "visible_authors",
+          select: field(row, :id)
+        )
+        |> with_cte("visible_authors", as: ^cte)
+
+      assert Repo.all(query) == [kept.id]
+      assert Repo.all(query, with_deleted: true) |> Enum.sort() == Enum.sort([gone.id, kept.id])
+    end
+
+    test "windows subqueries are filtered by default and with_deleted opts in" do
+      location_with_active_author = insert_location()
+      location_without_authors = insert_location()
+      location_with_deleted_author = insert_location()
+
+      _kept = insert_author(location_with_active_author)
+      _gone = insert_author(location_with_deleted_author, %{deleted_at: now()})
+
+      has_authors_query =
+        from(author in TestAuthor,
+          where: author.test_location_id == parent_as(:location).id,
+          select: 1
+        )
+
+      query =
+        from(location in TestLocation,
+          as: :location,
+          windows: [
+            authors: [
+              partition_by: exists(has_authors_query),
+              order_by: [desc: location.id]
+            ]
+          ],
+          order_by: location.id,
+          select: {location.id, over(row_number(), :authors)}
+        )
+
+      assert Repo.all(query) |> Map.new() == %{
+               location_with_active_author.id => 1,
+               location_without_authors.id => 2,
+               location_with_deleted_author.id => 1
+             }
+
+      assert Repo.all(query, with_deleted: true) |> Map.new() == %{
+               location_with_active_author.id => 2,
+               location_without_authors.id => 1,
+               location_with_deleted_author.id => 1
+             }
     end
   end
 

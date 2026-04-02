@@ -13,10 +13,17 @@ defmodule Lazarus.Query do
   def deep_filter_soft_deleted(%Ecto.Query{} = query, opts) do
     query
     |> filter_root_source(opts)
-    |> recurse_from_subquery(opts)
-    |> recurse_expr_list(:wheres, opts)
-    |> recurse_combination_queries(opts)
     |> filter_join_sources(opts)
+    |> recurse_from_subquery(opts)
+    |> recurse_expr_field(:select, opts)
+    |> recurse_expr_field(:distinct, opts)
+    |> recurse_expr_list(:wheres, opts)
+    |> recurse_expr_list(:havings, opts)
+    |> recurse_expr_list(:order_bys, opts)
+    |> recurse_expr_list(:group_bys, opts)
+    |> recurse_windows(opts)
+    |> recurse_with_ctes(opts)
+    |> recurse_combination_queries(opts)
   end
 
   def deep_filter_soft_deleted(other, _opts), do: other
@@ -56,6 +63,46 @@ defmodule Lazarus.Query do
         query
     end
   end
+
+  # Covers singular expression containers like `select` and `distinct`.
+  defp recurse_expr_field(%Ecto.Query{} = query, field, opts) do
+    case Map.get(query, field) do
+      nil ->
+        query
+
+      expr ->
+        Map.put(query, field, recurse_expr_subqueries(expr, opts))
+    end
+  end
+
+  # Window definitions are stored as named expression structs instead of a
+  # plain list field on the query.
+  defp recurse_windows(%Ecto.Query{windows: windows} = query, opts)
+       when is_list(windows) and windows != [] do
+    %{
+      query
+      | windows:
+          Enum.map(windows, fn {name, expr} -> {name, recurse_expr_subqueries(expr, opts)} end)
+    }
+  end
+
+  defp recurse_windows(query, _opts), do: query
+
+  # CTEs carry full nested queries under `with_ctes.queries`.
+  defp recurse_with_ctes(%Ecto.Query{with_ctes: %Ecto.Query.WithExpr{} = with_ctes} = query, opts) do
+    new_queries =
+      Enum.map(with_ctes.queries, fn
+        {name, operation, %Ecto.Query{} = cte_query} ->
+          {name, operation, recurse_query(cte_query, opts)}
+
+        other ->
+          other
+      end)
+
+    %{query | with_ctes: %{with_ctes | queries: new_queries}}
+  end
+
+  defp recurse_with_ctes(query, _opts), do: query
 
   defp recurse_combination_queries(%Ecto.Query{combinations: combinations} = query, opts)
        when is_list(combinations) and combinations != [] do
