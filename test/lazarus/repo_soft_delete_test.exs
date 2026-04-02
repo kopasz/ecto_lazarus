@@ -484,6 +484,31 @@ defmodule Lazarus.RepoSoftDeleteTest do
       assert Repo.all(query, with_deleted: true) |> Enum.sort() == Enum.sort([gone.id, kept.id])
     end
 
+    test "distinct subqueries are filtered by default and with_deleted opts in" do
+      location_with_deleted_author = insert_location()
+      location_with_active_author = insert_location()
+
+      _gone = insert_author(location_with_deleted_author, %{deleted_at: now()})
+      _kept = insert_author(location_with_active_author)
+
+      has_authors_query =
+        from(author in TestAuthor,
+          where: author.test_location_id == parent_as(:location).id,
+          select: 1
+        )
+
+      query =
+        from(location in TestLocation,
+          as: :location,
+          distinct: exists(has_authors_query),
+          order_by: [asc: exists(has_authors_query)],
+          select: exists(has_authors_query)
+        )
+
+      assert Repo.all(query) |> Enum.map(&projected_bool/1) == [false, true]
+      assert Repo.all(query, with_deleted: true) |> Enum.map(&projected_bool/1) == [true]
+    end
+
     test "windows subqueries are filtered by default and with_deleted opts in" do
       location_with_active_author = insert_location()
       location_without_authors = insert_location()
