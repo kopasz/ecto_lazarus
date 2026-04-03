@@ -74,9 +74,19 @@ defmodule Lazarus.TestRepo.Migrations.CreateSoftDeleteTables do
       add(:label, :string)
     end
 
-    create table(:custom_deleted_at_type_records) do
+    create table(:custom_naive_deleted_at_records) do
       add(:label, :string)
-      soft_deletes(deleted_at_type: :integer)
+      soft_deletes(deleted_at_type: :naive_datetime)
+    end
+
+    create table(:custom_utc_deleted_at_records) do
+      add(:label, :string)
+      soft_deletes(deleted_at_type: :utc_datetime)
+    end
+
+    create table(:custom_naive_usec_deleted_at_records) do
+      add(:label, :string)
+      soft_deletes(deleted_at_type: :naive_datetime_usec)
     end
   end
 end

@@ -34,7 +34,7 @@ defmodule Lazarus.Runtime do
 
   defp soft_delete_without_cascade(repo, struct, opts) do
     schema = struct.__struct__
-    now = DateTime.utc_now()
+    now = deleted_at_value(schema)
     reason = Keyword.get(opts, :reason)
     deleted_at_field = deleted_at_field()
     deletion_reason_field = deletion_reason_field()
@@ -101,7 +101,7 @@ defmodule Lazarus.Runtime do
   defp soft_delete_all_without_cascade(repo, queryable, opts) do
     query = Ecto.Queryable.to_query(queryable)
     schema = root_schema(query)
-    now = DateTime.utc_now()
+    now = deleted_at_value(schema)
     reason = Keyword.get(opts, :reason)
     deleted_at_field = deleted_at_field()
     deletion_reason_field = deletion_reason_field()
@@ -175,10 +175,10 @@ defmodule Lazarus.Runtime do
   def soft_delete_ids(_repo, _query_or_schema, [], _opts), do: {0, nil}
 
   def soft_delete_ids(repo, query_or_schema, ids, opts) when is_list(ids) do
-    deleted_at = DateTime.utc_now()
     query = Ecto.Queryable.to_query(query_or_schema)
     primary_key = root_pk!(query)
     schema = root_schema(query)
+    deleted_at = deleted_at_value(schema)
     reason = Keyword.get(opts, :reason)
     deleted_at_field = deleted_at_field()
     deletion_reason_field = deletion_reason_field()
@@ -286,6 +286,8 @@ defmodule Lazarus.Runtime do
 
   defp schema_has_field?(_schema, _field), do: false
 
+  defp deleted_at_value(nil), do: DateTime.utc_now()
+  defp deleted_at_value(schema), do: Config.deleted_at_value_for_schema!(schema)
   defp deleted_at_field, do: Config.deleted_at_field()
   defp deletion_reason_field, do: Config.deletion_reason_field()
 end

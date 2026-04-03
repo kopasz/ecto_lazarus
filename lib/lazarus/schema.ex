@@ -35,7 +35,9 @@ defmodule Lazarus.Schema do
   Adds soft-delete fields inside a schema block.
 
   Options:
-    * `:deleted_at_type` - field type for the deleted-at field (default: `:utc_datetime_usec`)
+    * `:deleted_at_type` - field type for the deleted-at field. Supported values:
+      `:utc_datetime`, `:utc_datetime_usec`, `:naive_datetime`, `:naive_datetime_usec`
+      (default: `:utc_datetime_usec`)
     * `:include_reason` - adds the deletion-reason field when true (default: `true`)
   """
   defmacro soft_deletes(opts \\ []) do
@@ -47,7 +49,11 @@ defmodule Lazarus.Schema do
         @soft_deletes_opts
         |> Keyword.merge(unquote(opts))
 
-      deleted_at_type = Keyword.get(opts, :deleted_at_type, :utc_datetime_usec)
+      deleted_at_type =
+        opts
+        |> Keyword.get(:deleted_at_type, :utc_datetime_usec)
+        |> Lazarus.Config.validate_deleted_at_type!()
+
       include_reason? = Keyword.get(opts, :include_reason, true)
 
       field(unquote(deleted_at_field), deleted_at_type)

@@ -165,13 +165,35 @@ defmodule Lazarus.TestSchemas.BypassSchema do
   end
 end
 
-defmodule Lazarus.TestSchemas.CustomDeletedAtTypeRecord do
+defmodule Lazarus.TestSchemas.CustomNaiveDeletedAtRecord do
   @moduledoc false
   use Lazarus.TestSchema
 
-  schema "custom_deleted_at_type_records" do
+  schema "custom_naive_deleted_at_records" do
     field(:label, :string)
 
-    soft_deletes(deleted_at_type: :integer)
+    soft_deletes(deleted_at_type: :naive_datetime)
+  end
+end
+
+defmodule Lazarus.TestSchemas.CustomUtcDeletedAtRecord do
+  @moduledoc false
+  use Lazarus.TestSchema
+
+  schema "custom_utc_deleted_at_records" do
+    field(:label, :string)
+
+    soft_deletes(deleted_at_type: :utc_datetime)
+  end
+end
+
+defmodule Lazarus.TestSchemas.CustomNaiveUsecDeletedAtRecord do
+  @moduledoc false
+  use Lazarus.TestSchema
+
+  schema "custom_naive_usec_deleted_at_records" do
+    field(:label, :string)
+
+    soft_deletes(deleted_at_type: :naive_datetime_usec)
   end
 end
