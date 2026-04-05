@@ -15,7 +15,8 @@ defmodule Lazarus.MixProject do
         extras: ["README.md"]
       ],
       aliases: aliases(),
-      deps: deps()
+      deps: deps(),
+      test_coverage: [tool: ExCoveralls]
     ]
   end
 
@@ -38,6 +39,7 @@ defmodule Lazarus.MixProject do
       {:ecto_sql, "~> 3.13", only: :test},
       {:postgrex, ">= 0.0.0", only: :test},
       {:ex_doc, "~> 0.38", only: :dev, runtime: false},
+      {:excoveralls, "~> 0.18", only: :test},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false}
     ]
   end
@@ -46,5 +48,9 @@ defmodule Lazarus.MixProject do
     [
       test: ["ecto.create --quiet", "test"]
     ]
+  end
+
+  def cli do
+    [preferred_envs: [coveralls: :test, "coveralls.html": :test, "coveralls.json": :test]]
   end
 end

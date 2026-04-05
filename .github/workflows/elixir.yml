@@ -71,4 +71,4 @@ jobs:
         run: mix credo --strict
 
       - name: Run tests
-        run: mix test
+        run: mix test --cover
