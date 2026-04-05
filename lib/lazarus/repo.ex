@@ -27,6 +27,7 @@ defmodule Lazarus.Repo do
     bypass_schemas = Keyword.get(opts, :bypass_schemas, [])
     deleted_at_field = Lazarus.Config.deleted_at_field()
 
+    # credo:disable-for-next-line Credo.Check.Refactor.LongQuoteBlocks
     quote do
       @bypass_schemas unquote(bypass_schemas)
       @bypass_tables unquote(bypass_tables)

@@ -1,6 +1,8 @@
 defmodule Lazarus.SoftDeleteHelpersTest do
   use Lazarus.DataCase, async: false
 
+  alias Ecto.Adapters.SQL
+
   alias Lazarus.TestSchemas.{
     CustomNaiveDeletedAtRecord,
     CustomNaiveUsecDeletedAtRecord,
@@ -159,7 +161,7 @@ defmodule Lazarus.SoftDeleteHelpersTest do
 
   defp table_columns(repo, table_name) do
     %{rows: rows} =
-      Ecto.Adapters.SQL.query!(
+      SQL.query!(
         repo,
         """
         SELECT column_name, data_type

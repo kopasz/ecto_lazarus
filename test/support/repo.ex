@@ -1,4 +1,6 @@
 defmodule Lazarus.TestRepo do
+  @moduledoc false
+
   use Ecto.Repo,
     otp_app: :lazarus,
     adapter: Ecto.Adapters.Postgres

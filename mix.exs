@@ -37,7 +37,8 @@ defmodule Lazarus.MixProject do
       {:ecto, "~> 3.13"},
       {:ecto_sql, "~> 3.13", only: :test},
       {:postgrex, ">= 0.0.0", only: :test},
-      {:ex_doc, "~> 0.38", only: :dev, runtime: false}
+      {:ex_doc, "~> 0.38", only: :dev, runtime: false},
+      {:credo, "~> 1.7", only: [:dev, :test], runtime: false}
     ]
   end
 

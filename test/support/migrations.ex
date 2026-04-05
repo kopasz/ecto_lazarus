@@ -1,4 +1,6 @@
 defmodule Lazarus.TestRepo.Migrations.CreateSoftDeleteTables do
+  @moduledoc false
+
   use Ecto.Migration
   use Lazarus.Migrations
 
