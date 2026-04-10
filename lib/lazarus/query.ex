@@ -160,12 +160,30 @@ defmodule Lazarus.Query do
   end
 
   defp filter_join_source_without_with_deleted(
-         %Ecto.Query.JoinExpr{qual: qual} = join,
+         %Ecto.Query.JoinExpr{qual: :cross} = join,
+         schema,
+         join_ix
+       ) do
+    if schema_has_deleted_at?(schema) do
+      join
+      |> Map.put(:qual, :inner)
+      |> add_soft_delete_predicate_to_join(join_ix)
+    else
+      join
+    end
+  end
+
+  defp filter_join_source_without_with_deleted(
+         %Ecto.Query.JoinExpr{qual: :cross_lateral} = join,
          _schema,
          _join_ix
-       )
-       when qual in [:cross, :cross_lateral],
-       do: join
+       ) do
+    # Supported cross_lateral usage is typically subquery-backed and gets
+    # filtered via recurse_join_source/2. Direct schema-backed forms are not a
+    # reachable PostgreSQL query shape, so we intentionally skip join-level
+    # rewriting here.
+    join
+  end
 
   defp filter_join_source_without_with_deleted(join, schema, join_ix) do
     if schema_has_deleted_at?(schema) do

@@ -328,6 +328,70 @@ defmodule Lazarus.RepoSoftDeleteTest do
 
       assert ids_with_deleted == Enum.sort([gone.id, kept.id])
     end
+
+    test "cross joins are filtered by default and with_deleted opts in" do
+      location = insert_location()
+      gone = insert_author(location, %{deleted_at: now()})
+      kept = insert_author(location)
+
+      ids =
+        from(location in TestLocation,
+          cross_join: author in TestAuthor,
+          where: location.id == ^location.id and author.test_location_id == location.id,
+          order_by: author.id,
+          select: author.id
+        )
+        |> Repo.all()
+
+      assert ids == [kept.id]
+
+      ids_with_deleted =
+        from(location in TestLocation,
+          cross_join: author in TestAuthor,
+          where: location.id == ^location.id and author.test_location_id == location.id,
+          order_by: author.id,
+          select: author.id
+        )
+        |> Repo.all(with_deleted: true)
+
+      assert ids_with_deleted == [gone.id, kept.id]
+    end
+
+    test "cross lateral joins backed by subqueries are filtered by default and with_deleted opts in" do
+      location = insert_location()
+      gone = insert_author(location, %{deleted_at: now()})
+      kept = insert_author(location)
+
+      author_query =
+        from(author in TestAuthor,
+          where: author.test_location_id == parent_as(:location).id,
+          select: author
+        )
+
+      ids =
+        from(location in TestLocation,
+          as: :location,
+          cross_lateral_join: author in subquery(author_query),
+          where: location.id == ^location.id,
+          order_by: author.id,
+          select: author.id
+        )
+        |> Repo.all()
+
+      assert ids == [kept.id]
+
+      ids_with_deleted =
+        from(location in TestLocation,
+          as: :location,
+          cross_lateral_join: author in subquery(author_query),
+          where: location.id == ^location.id,
+          order_by: author.id,
+          select: author.id
+        )
+        |> Repo.all(with_deleted: true)
+
+      assert ids_with_deleted == [gone.id, kept.id]
+    end
   end
 
   describe "additional query containers" do
