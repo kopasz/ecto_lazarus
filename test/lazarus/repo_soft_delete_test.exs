@@ -1303,6 +1303,65 @@ defmodule Lazarus.RepoSoftDeleteTest do
     end
   end
 
+  describe "repo-agnostic Lazarus API" do
+    test "single-row helpers accept an explicit repo and preserve options" do
+      location = insert_location()
+      author1 = insert_author(location)
+      author2 = insert_author(location)
+
+      assert {:ok, deleted1} =
+               Lazarus.soft_delete(Repo, author1, reason: "User requested closure")
+
+      assert deleted1.deletion_reason == "User requested closure"
+      assert Repo.get(TestAuthor, author1.id) == nil
+
+      deleted2 = Lazarus.soft_delete!(Repo, author2, reason: "Moderator action")
+
+      assert deleted2.deletion_reason == "Moderator action"
+      assert Repo.get(TestAuthor, author2.id) == nil
+      assert Repo.get(TestAuthor, author2.id, with_deleted: true).id == author2.id
+    end
+
+    test "bulk helpers accept an explicit repo and respect scoped queries" do
+      location1 = insert_location()
+      location2 = insert_location()
+      bulk1 = insert_author(location1)
+      bulk2 = insert_author(location1)
+      kept = insert_author(location2)
+      listed1 = insert_author(location2)
+      listed2 = insert_author(location2)
+
+      scoped_query =
+        from(author in TestAuthor, where: author.test_location_id == ^location1.id)
+
+      assert Lazarus.soft_delete_all(Repo, scoped_query, reason: "Bulk cleanup") == {2, nil}
+
+      assert Lazarus.soft_delete_list(Repo, [listed1, listed2], reason: "Privacy request") ==
+               {2, nil}
+
+      refute Repo.get(TestAuthor, bulk1.id)
+      refute Repo.get(TestAuthor, bulk2.id)
+      assert Repo.get!(TestAuthor, kept.id).id == kept.id
+
+      deleted_rows =
+        Repo.all(
+          from(author in TestAuthor,
+            where: author.id in ^[bulk1.id, bulk2.id, listed1.id, listed2.id],
+            select: {author.id, author.deletion_reason}
+          ),
+          with_deleted: true
+        )
+        |> Map.new()
+
+      assert deleted_rows == %{
+               bulk1.id => "Bulk cleanup",
+               bulk2.id => "Bulk cleanup",
+               listed1.id => "Privacy request",
+               listed2.id => "Privacy request"
+             }
+    end
+  end
+
   describe "direct helper edge cases" do
     test "deep_filter_soft_deleted returns non-query values unchanged" do
       assert Lazarus.deep_filter_soft_deleted("not a query", []) == "not a query"
