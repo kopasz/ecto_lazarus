@@ -31,8 +31,6 @@ defmodule Lazarus.Config do
     |> deleted_at_value_for_type!()
   end
 
-  def migration_soft_deletes(nil), do: []
-
   def migration_soft_deletes(repo) when is_atom(repo) do
     repo
     |> repo_config()

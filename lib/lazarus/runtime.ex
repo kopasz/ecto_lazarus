@@ -277,7 +277,6 @@ defmodule Lazarus.Runtime do
   end
 
   defp root_schema(%Ecto.Query{from: %{source: {_, schema}}}) when is_atom(schema), do: schema
-  defp root_schema(_), do: nil
 
   defp schema_has_deletion_reason?(schema), do: schema_has_field?(schema, deletion_reason_field())
 
@@ -285,9 +284,6 @@ defmodule Lazarus.Runtime do
     function_exported?(schema, :__schema__, 1) and field in schema.__schema__(:fields)
   end
 
-  defp schema_has_field?(_schema, _field), do: false
-
-  defp deleted_at_value(nil), do: DateTime.utc_now()
   defp deleted_at_value(schema), do: Config.deleted_at_value_for_schema!(schema)
   defp deleted_at_field, do: Config.deleted_at_field()
   defp deletion_reason_field, do: Config.deletion_reason_field()
