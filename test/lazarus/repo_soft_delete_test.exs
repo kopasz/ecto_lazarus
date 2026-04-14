@@ -789,6 +789,28 @@ defmodule Lazarus.RepoSoftDeleteTest do
         Lazarus.soft_delete_ids(Repo, query, [author.id])
       end
     end
+
+    test "soft_delete_ids raises for subquery roots" do
+      location = insert_location()
+      author = insert_author(location)
+
+      inner =
+        from(active_author in TestAuthor,
+          where: active_author.test_location_id == ^location.id,
+          select: active_author
+        )
+
+      query =
+        from(author in subquery(inner),
+          where: author.id == ^author.id
+        )
+
+      assert_raise ArgumentError,
+                   ~r/soft_delete_ids\/4 does not support subquery roots.*update_all cannot target/u,
+                   fn ->
+                     Lazarus.soft_delete_ids(Repo, query, [author.id])
+                   end
+    end
   end
 
   describe "soft_delete_all and hard delete escape hatches" do
@@ -893,6 +915,25 @@ defmodule Lazarus.RepoSoftDeleteTest do
       assert_raise ArgumentError, ~r/soft_delete_all\/3 requires a schema-aware source/, fn ->
         Repo.soft_delete_all(query)
       end
+    end
+
+    test "soft_delete_all raises for subquery roots" do
+      location = insert_location()
+      _author = insert_author(location)
+
+      inner =
+        from(active_author in TestAuthor,
+          where: active_author.test_location_id == ^location.id,
+          select: active_author
+        )
+
+      query = from(author in subquery(inner))
+
+      assert_raise ArgumentError,
+                   ~r/soft_delete_all\/3 does not support subquery roots.*update_all cannot target/u,
+                   fn ->
+                     Repo.soft_delete_all(query)
+                   end
     end
 
     test "schema-aware tuple sources are supported by soft_delete_all" do

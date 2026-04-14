@@ -270,6 +270,13 @@ defmodule Lazarus.Runtime do
             "got unsupported raw source #{inspect(table)}"
   end
 
+  defp ensure_schema_aware_root_source!(%Ecto.Query{from: %{source: %Ecto.SubQuery{}}}, operation) do
+    raise ArgumentError,
+          "#{operation} does not support subquery roots. Ecto update_all cannot target " <>
+            "`from(row in subquery(...))`. Use a schema-aware source as the query root " <>
+            "and move the subquery into a where/join clause instead."
+  end
+
   defp ensure_schema_aware_root_source!(%Ecto.Query{} = query, operation) do
     raise ArgumentError,
           "#{operation} requires a schema-aware source (MyApp.Schema or {\"table\", MyApp.Schema}), " <>
