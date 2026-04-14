@@ -181,11 +181,23 @@ defmodule Lazarus.Repo do
       end
 
       @impl true
-      def prepare_query(_operation, queryable, opts) do
-        queryable
-        |> Ecto.Queryable.to_query()
-        |> Lazarus.Query.deep_filter_soft_deleted(opts)
-        |> then(&{&1, opts})
+      def prepare_query(operation, queryable, opts) do
+        query = Ecto.Queryable.to_query(queryable)
+
+        query =
+          case operation do
+            op when op in [:all, :stream] ->
+              if __internal_raw_source__(query) do
+                query
+              else
+                Lazarus.Query.deep_filter_soft_deleted(query, opts)
+              end
+
+            _other ->
+              query
+          end
+
+        {query, opts}
       end
 
       if unquote(allow_override?) do
@@ -216,6 +228,15 @@ defmodule Lazarus.Repo do
             schema.__schema__(:source) == table
         end)
       end
+
+      # Ecto's migrator reads its bookkeeping table through a raw source before
+      # application code ever runs. That table is framework-owned, not an
+      # application source Lazarus treats as schema-aware, so we skip the
+      # default-read guard for it.
+      defp __internal_raw_source__(%Ecto.Query{from: %{source: {"schema_migrations", nil}}}),
+        do: true
+
+      defp __internal_raw_source__(_query), do: false
 
       defp __from_ecto_association__ do
         stacktrace = Process.info(self(), :current_stacktrace) |> elem(1)

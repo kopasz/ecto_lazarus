@@ -548,6 +548,31 @@ defmodule Lazarus.RepoSoftDeleteTest do
       assert Repo.all(query, with_deleted: true) |> Enum.sort() == Enum.sort([gone.id, kept.id])
     end
 
+    test "nested unsupported raw sources raise on default reads and with_deleted bypasses them" do
+      location = insert_location()
+      _gone = insert_author(location, %{deleted_at: now()})
+      _kept = insert_author(location)
+
+      query =
+        from(location in TestLocation,
+          as: :location,
+          where:
+            exists(
+              from(row in "test_authors",
+                where: field(row, :test_location_id) == parent_as(:location).id,
+                select: 1
+              )
+            ),
+          select: location.id
+        )
+
+      assert_raise ArgumentError, ~r/unsupported raw sources like "test_authors"/, fn ->
+        Repo.all(query)
+      end
+
+      assert Repo.all(query, with_deleted: true) == [location.id]
+    end
+
     test "distinct subqueries are filtered by default and with_deleted opts in" do
       location_with_deleted_author = insert_location()
       location_with_active_author = insert_location()
@@ -614,6 +639,80 @@ defmodule Lazarus.RepoSoftDeleteTest do
     end
   end
 
+  describe "raw source policy" do
+    test "unsupported raw root sources raise on default reads and with_deleted bypasses them" do
+      location = insert_location()
+      gone = insert_author(location, %{deleted_at: now()})
+      kept = insert_author(location)
+
+      query =
+        from(row in "test_authors",
+          order_by: field(row, :id),
+          select: field(row, :id)
+        )
+
+      assert_raise ArgumentError, ~r/unsupported raw sources like "test_authors"/, fn ->
+        Repo.all(query)
+      end
+
+      assert Repo.all(query, with_deleted: true) == [gone.id, kept.id]
+    end
+
+    test "unsupported raw join sources raise on default reads and with_deleted bypasses them" do
+      location = insert_location()
+      gone = insert_author(location, %{deleted_at: now()})
+      kept = insert_author(location)
+
+      query =
+        from(location in TestLocation,
+          where: location.id == ^location.id,
+          join: row in "test_authors",
+          on: field(row, :test_location_id) == location.id,
+          order_by: field(row, :id),
+          select: field(row, :id)
+        )
+
+      assert_raise ArgumentError, ~r/unsupported raw join sources like "test_authors"/, fn ->
+        Repo.all(query)
+      end
+
+      assert Repo.all(query, with_deleted: true) == [gone.id, kept.id]
+    end
+
+    test "schema-attached tuple roots behave like schema-aware sources" do
+      location = insert_location()
+      gone = insert_author(location, %{deleted_at: now()})
+      kept = insert_author(location)
+
+      query =
+        from(author in {"test_authors", TestAuthor},
+          order_by: author.id,
+          select: author.id
+        )
+
+      assert Repo.all(query) == [kept.id]
+      assert Repo.all(query, with_deleted: true) == [gone.id, kept.id]
+    end
+
+    test "schema-attached tuple joins behave like schema-aware sources" do
+      location = insert_location()
+      gone = insert_author(location, %{deleted_at: now()})
+      kept = insert_author(location)
+
+      query =
+        from(location in TestLocation,
+          where: location.id == ^location.id,
+          join: author in {"test_authors", TestAuthor},
+          on: author.test_location_id == location.id,
+          order_by: author.id,
+          select: author.id
+        )
+
+      assert Repo.all(query) == [kept.id]
+      assert Repo.all(query, with_deleted: true) == [gone.id, kept.id]
+    end
+  end
+
   describe "bulk soft delete helpers" do
     test "soft_delete_list soft-deletes active rows and is idempotent" do
       location = insert_location()
@@ -674,6 +773,21 @@ defmodule Lazarus.RepoSoftDeleteTest do
     test "soft_delete_ids and soft_delete_list handle empty inputs" do
       assert Lazarus.soft_delete_ids(Repo, TestAuthor, []) == {0, nil}
       assert Lazarus.Runtime.soft_delete_list(Repo, []) == {0, nil}
+    end
+
+    test "soft_delete_ids raises for unsupported raw source queries" do
+      location = insert_location()
+      author = insert_author(location)
+
+      query =
+        from(row in "test_authors",
+          where: field(row, :id) == ^author.id,
+          select: field(row, :id)
+        )
+
+      assert_raise ArgumentError, ~r/soft_delete_ids\/4 requires a schema-aware source/, fn ->
+        Lazarus.soft_delete_ids(Repo, query, [author.id])
+      end
     end
   end
 
@@ -765,6 +879,48 @@ defmodule Lazarus.RepoSoftDeleteTest do
 
       assert normalize_bulk_return(hard_returned) ==
                normalize_bulk_return(expected_hard_returned)
+    end
+
+    test "soft_delete_all raises for unsupported raw source queries" do
+      location = insert_location()
+      author = insert_author(location)
+
+      query =
+        from(row in "test_authors",
+          where: field(row, :id) == ^author.id
+        )
+
+      assert_raise ArgumentError, ~r/soft_delete_all\/3 requires a schema-aware source/, fn ->
+        Repo.soft_delete_all(query)
+      end
+    end
+
+    test "schema-aware tuple sources are supported by soft_delete_all" do
+      location = insert_location()
+      author = insert_author(location)
+
+      query =
+        from(author in {"test_authors", TestAuthor},
+          where: author.id == ^author.id
+        )
+
+      assert Repo.soft_delete_all(query) == {1, nil}
+      assert Repo.get(TestAuthor, author.id) == nil
+      assert Repo.get(TestAuthor, author.id, with_deleted: true).deleted_at != nil
+    end
+
+    test "hard_delete_all remains available for unsupported raw source queries" do
+      Repo.insert_all("bypass_only_records", [%{label: "one"}, %{label: "two"}])
+
+      assert Repo.hard_delete_all(from(row in "bypass_only_records")) == {2, nil}
+
+      assert Repo.all(
+               from(row in "bypass_only_records",
+                 order_by: field(row, :label),
+                 select: field(row, :label)
+               ),
+               with_deleted: true
+             ) == []
     end
 
     test "hard_delete and hard_delete_all remove rows physically" do
@@ -996,7 +1152,7 @@ defmodule Lazarus.RepoSoftDeleteTest do
     end
 
     test "cascade raises on non-schema-backed queries and on depth exhaustion" do
-      assert_raise ArgumentError, ~r/cascade delete requires a schema-backed query/, fn ->
+      assert_raise ArgumentError, ~r/soft_delete_all\/3 requires a schema-aware source/, fn ->
         Repo.soft_delete_all(from(row in "test_locations"), cascade: true)
       end
 
@@ -1152,14 +1308,6 @@ defmodule Lazarus.RepoSoftDeleteTest do
       assert Lazarus.deep_filter_soft_deleted("not a query", []) == "not a query"
       assert Lazarus.deep_filter_soft_deleted(nil, []) == nil
       assert Lazarus.deep_filter_soft_deleted(%{foo: :bar}, []) == %{foo: :bar}
-    end
-
-    test "soft_delete_ids raises for raw table queries" do
-      query = from(row in "raw_table", select: row.id)
-
-      assert_raise ArgumentError, ~r/query root must be a schema source/, fn ->
-        Lazarus.soft_delete_ids(Repo, query, [1])
-      end
     end
   end
 end

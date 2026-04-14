@@ -11,6 +11,8 @@ defmodule Lazarus.Query do
   `with_deleted: true` is given.
   """
   def deep_filter_soft_deleted(%Ecto.Query{} = query, opts) do
+    opts = with_derived_raw_sources(opts, query)
+
     query
     |> filter_root_source(opts)
     |> filter_join_sources(opts)
@@ -28,6 +30,25 @@ defmodule Lazarus.Query do
 
   def deep_filter_soft_deleted(other, _opts), do: other
 
+  # Matches unsupported raw root sources like:
+  #   from(row in "authors")
+  defp filter_root_source(%Ecto.Query{from: %{source: {table, nil}}} = query, opts)
+       when is_binary(table) do
+    cond do
+      opts[:with_deleted] ->
+        query
+
+      derived_raw_source?(table, opts) ->
+        query
+
+      true ->
+        raise_unsupported_raw_source!(:root, table)
+    end
+  end
+
+  # Matches schema-aware root sources like:
+  #   from(author in Author)
+  #   from(author in {"authors", Author})
   defp filter_root_source(%Ecto.Query{from: %{source: {_, schema}}} = query, opts)
        when is_atom(schema) do
     cond do
@@ -152,10 +173,15 @@ defmodule Lazarus.Query do
   defp recurse_join_source(join, _opts), do: join
 
   defp filter_join_source(join, schema, join_ix, opts) do
-    if opts[:with_deleted] do
-      join
-    else
-      filter_join_source_without_with_deleted(join, schema, join_ix)
+    cond do
+      opts[:with_deleted] ->
+        join
+
+      unsupported_raw_join_source?(join, opts) ->
+        raise_unsupported_raw_source!(:join, join.source)
+
+      true ->
+        filter_join_source_without_with_deleted(join, schema, join_ix)
     end
   end
 
@@ -229,6 +255,47 @@ defmodule Lazarus.Query do
   defp source_schema({_, schema}) when is_atom(schema), do: schema
   defp source_schema(%Ecto.SubQuery{query: inner}), do: source_schema(inner.from.source)
   defp source_schema(_source), do: nil
+
+  defp unsupported_raw_join_source?(%Ecto.Query.JoinExpr{source: {table, nil}}, opts)
+       when is_binary(table) do
+    not derived_raw_source?(table, opts)
+  end
+
+  defp unsupported_raw_join_source?(_join, _opts), do: false
+
+  defp with_derived_raw_sources(opts, %Ecto.Query{
+         with_ctes: %Ecto.Query.WithExpr{queries: queries}
+       }) do
+    derived_sources =
+      Enum.reduce(queries, derived_raw_sources(opts), fn
+        {name, _operation, _definition}, acc when is_binary(name) -> MapSet.put(acc, name)
+        _other, acc -> acc
+      end)
+
+    Keyword.put(opts, :_derived_raw_sources, derived_sources)
+  end
+
+  defp with_derived_raw_sources(opts, _query), do: opts
+
+  defp derived_raw_source?(table, opts), do: MapSet.member?(derived_raw_sources(opts), table)
+
+  defp derived_raw_sources(opts) do
+    Keyword.get_lazy(opts, :_derived_raw_sources, fn -> MapSet.new() end)
+  end
+
+  defp raise_unsupported_raw_source!(:root, table) do
+    raise ArgumentError,
+          "unsupported raw sources like #{inspect(table)} are not allowed on Lazarus default reads. " <>
+            "Use a schema-aware source such as MyApp.Schema or " <>
+            "{#{inspect(table)}, MyApp.Schema}, or pass with_deleted: true to bypass Lazarus filtering."
+  end
+
+  defp raise_unsupported_raw_source!(:join, {table, nil}) when is_binary(table) do
+    raise ArgumentError,
+          "unsupported raw join sources like #{inspect(table)} are not allowed on Lazarus default reads. " <>
+            "Use a schema-aware source such as MyApp.Schema or " <>
+            "{#{inspect(table)}, MyApp.Schema}, or pass with_deleted: true to bypass Lazarus filtering."
+  end
 
   defp schema_has_deleted_at?(schema), do: schema_has_field?(schema, deleted_at_field())
 

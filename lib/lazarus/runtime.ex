@@ -81,9 +81,6 @@ defmodule Lazarus.Runtime do
 
       {:error, :not_found} ->
         raise ArgumentError, "cannot soft-delete an already deleted record"
-
-      {:error, changeset} ->
-        raise Ecto.InvalidChangesetError, action: :update, changeset: changeset
     end
   end
 
@@ -100,7 +97,7 @@ defmodule Lazarus.Runtime do
 
   defp soft_delete_all_without_cascade(repo, queryable, opts) do
     query = Ecto.Queryable.to_query(queryable)
-    schema = root_schema(query)
+    schema = ensure_schema_aware_root_source!(query, "soft_delete_all/3")
     now = deleted_at_value(schema)
     reason = Keyword.get(opts, :reason)
     deleted_at_field = deleted_at_field()
@@ -123,12 +120,7 @@ defmodule Lazarus.Runtime do
 
   defp soft_delete_all_with_cascade(repo, queryable, opts) do
     query = Ecto.Queryable.to_query(queryable)
-    schema = root_schema(query)
-
-    unless not is_nil(schema) and is_atom(schema) and function_exported?(schema, :__schema__, 1) do
-      raise ArgumentError,
-            "cascade delete requires a schema-backed query, got: #{inspect(queryable)}"
-    end
+    schema = ensure_schema_aware_root_source!(query, "soft_delete_all/3")
 
     depth = Keyword.get(opts, :cascade_depth, 10)
     visited = Keyword.get(opts, :_visited, MapSet.new())
@@ -176,8 +168,8 @@ defmodule Lazarus.Runtime do
 
   def soft_delete_ids(repo, query_or_schema, ids, opts) when is_list(ids) do
     query = Ecto.Queryable.to_query(query_or_schema)
-    primary_key = root_pk!(query)
-    schema = root_schema(query)
+    schema = ensure_schema_aware_root_source!(query, "soft_delete_ids/4")
+    primary_key = pk_field!(schema)
     deleted_at = deleted_at_value(schema)
     reason = Keyword.get(opts, :reason)
     deleted_at_field = deleted_at_field()
@@ -266,13 +258,22 @@ defmodule Lazarus.Runtime do
     end
   end
 
-  defp root_pk!(%Ecto.Query{from: %{source: {_, schema}}})
+  defp ensure_schema_aware_root_source!(%Ecto.Query{from: %{source: {_, schema}}}, _operation)
        when is_atom(schema) and not is_nil(schema) do
-    pk_field!(schema)
+    schema
   end
 
-  defp root_pk!(_) do
-    raise ArgumentError, "query root must be a schema source to infer primary key"
+  defp ensure_schema_aware_root_source!(%Ecto.Query{from: %{source: {table, nil}}}, operation)
+       when is_binary(table) do
+    raise ArgumentError,
+          "#{operation} requires a schema-aware source (MyApp.Schema or {#{inspect(table)}, MyApp.Schema}), " <>
+            "got unsupported raw source #{inspect(table)}"
+  end
+
+  defp ensure_schema_aware_root_source!(%Ecto.Query{} = query, operation) do
+    raise ArgumentError,
+          "#{operation} requires a schema-aware source (MyApp.Schema or {\"table\", MyApp.Schema}), " <>
+            "got query root #{inspect(query.from.source)}"
   end
 
   defp root_schema(%Ecto.Query{from: %{source: {_, schema}}}) when is_atom(schema), do: schema
