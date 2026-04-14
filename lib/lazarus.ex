@@ -87,14 +87,4 @@ defmodule Lazarus do
       use Lazarus.Repo, unquote(opts)
     end
   end
-
-  defmacro extend_prepare_query(do: block) do
-    quote do
-      require Lazarus.Repo
-
-      Lazarus.Repo.extend_prepare_query do
-        unquote(block)
-      end
-    end
-  end
 end

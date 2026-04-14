@@ -5,30 +5,27 @@ defmodule Lazarus.Repo do
   This module is usually used indirectly via `use Lazarus`.
   """
 
-  @doc """
-  Safely extends `prepare_query/3` after `Lazarus` has injected its
-  read-side soft-delete filtering.
-  """
-  defmacro extend_prepare_query(do: block) do
+  defmacro __before_compile__(_env) do
     quote do
       defoverridable prepare_query: 3
 
       @impl true
-      def prepare_query(op, queryable, opts) do
-        {query, opts} = super(op, queryable, opts)
-        unquote(block)
+      def prepare_query(operation, query, opts) do
+        {query, opts} = super(operation, query, opts)
+        __lazarus_prepare_query__(operation, query, opts)
       end
     end
   end
 
   defmacro __using__(opts \\ []) do
-    allow_override? = Keyword.get(opts, :allow_prepare_query_override, false)
     bypass_tables = Keyword.get(opts, :bypass_tables, [])
     bypass_schemas = Keyword.get(opts, :bypass_schemas, [])
     deleted_at_field = Lazarus.Config.deleted_at_field()
 
     # credo:disable-for-next-line Credo.Check.Refactor.LongQuoteBlocks
     quote do
+      @before_compile Lazarus.Repo
+
       @bypass_schemas unquote(bypass_schemas)
       @bypass_tables unquote(bypass_tables)
 
@@ -180,10 +177,7 @@ defmodule Lazarus.Repo do
         delete_all(queryable, Keyword.put(opts, :__hard_delete__, true))
       end
 
-      @impl true
-      def prepare_query(operation, queryable, opts) do
-        query = Ecto.Queryable.to_query(queryable)
-
+      defp __lazarus_prepare_query__(operation, query, opts) do
         query =
           case operation do
             op when op in [:all, :stream] ->
@@ -198,10 +192,6 @@ defmodule Lazarus.Repo do
           end
 
         {query, opts}
-      end
-
-      if unquote(allow_override?) do
-        defoverridable prepare_query: 3
       end
 
       defp __bypass_soft_delete__(%{__struct__: schema}) when schema in @bypass_schemas,

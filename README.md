@@ -49,11 +49,7 @@ use Lazarus,
 
 ### Custom `prepare_query/3`
 
-`Lazarus` injects its own `prepare_query/3` into your Repo so reads exclude soft-deleted rows by default. If your Repo also needs custom `prepare_query/3` logic, there are two supported approaches.
-
-#### Preferred: extend the existing callback
-
-Use `Lazarus.extend_prepare_query` when you want to add extra query logic without replacing the library's soft-delete filtering:
+If your Repo needs custom `prepare_query/3` logic, define it normally:
 
 ```elixir
 defmodule MyApp.Repo do
@@ -62,42 +58,24 @@ defmodule MyApp.Repo do
 
   import Ecto.Query
 
-  Lazarus.extend_prepare_query do
-    # ...
-    # `op`, `query`, and `opts` available here
-    # ...
-    {query, opts}
-  end
-end
-```
-
-The block runs after `super/3`, so `query` already includes `Lazarus` soft-delete filtering.
-
-#### Full override: `allow_prepare_query_override: true`
-
-If you want to define `prepare_query/3` yourself, enable `allow_prepare_query_override: true`:
-
-```elixir
-defmodule MyApp.Repo do
-  use Ecto.Repo, otp_app: :my_app, adapter: Ecto.Adapters.Postgres
-  use Lazarus, allow_prepare_query_override: true
-
-  import Ecto.Query
-
   @impl true
-  def prepare_query(op, queryable, opts) do
-    {query, opts} = super(op, queryable, opts)
+  def prepare_query(:all, query, opts) do
+    query =
+      from row in query,
+        where: row.org_id == ^Keyword.fetch!(opts, :org_id)
 
-    # ...
+    {query, opts}
+  end
 
+  def prepare_query(_operation, query, opts) do
     {query, opts}
   end
 end
 ```
 
-With this option enabled, your Repo can override the callback directly. Calling `super/3` keeps the soft-delete filtering in place before your custom logic runs.
+`Lazarus` runs your callback first and then applies its own soft-delete filtering for read operations. You do not need to call `super/3`, and forgetting to do so cannot disable the library's default filtering.
 
-If you skip `super/3`, you replace `Lazarus` query preparation entirely, which usually means soft-deleted rows will no longer be filtered automatically. In most cases, `Lazarus.extend_prepare_query` is the safer option.
+To include soft-deleted rows, return `with_deleted: true` in the callback opts or pass it directly on the repo call.
 
 ## Wiring schemas
 
