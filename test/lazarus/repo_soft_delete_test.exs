@@ -1041,6 +1041,31 @@ defmodule Lazarus.RepoSoftDeleteTest do
       assert reasons == ["User requested closure", "Bulk cleanup", "Privacy request"]
     end
 
+    test "soft_delete with cascade: false persists deletion_reason on the non-cascading path" do
+      location = insert_location()
+
+      assert {:ok, deleted_location} =
+               Repo.soft_delete(location, cascade: false, reason: "Archive request")
+
+      assert deleted_location.deletion_reason == "Archive request"
+      assert Repo.get(TestLocation, location.id) == nil
+
+      assert Repo.get(TestLocation, location.id, with_deleted: true).deletion_reason ==
+               "Archive request"
+    end
+
+    test "soft_delete with cascade: false leaves associated rows untouched" do
+      location = insert_location()
+      author = insert_author(location)
+
+      assert {:ok, deleted_location} = Repo.soft_delete(location, cascade: false)
+
+      assert deleted_location.deleted_at != nil
+      assert Repo.get(TestLocation, location.id) == nil
+      assert Repo.get!(TestAuthor, author.id).id == author.id
+      assert Repo.get(TestAuthor, author.id, with_deleted: true).deleted_at == nil
+    end
+
     test "soft_delete! rolls back with the transaction and raises on double delete" do
       location = insert_location()
       author = insert_author(location)
@@ -1190,6 +1215,28 @@ defmodule Lazarus.RepoSoftDeleteTest do
       _author2 = insert_author(location2)
       deleted_location2 = Repo.soft_delete!(location2, cascade: true)
       assert deleted_location2.deleted_at != nil
+    end
+
+    test "cascade ignores associations without on_delete: :delete_all" do
+      parent = %TestParent{name: "Parent without cascade"} |> Repo.insert!()
+      soft_child = %TestChild{name: "Soft Child", parent_id: parent.id} |> Repo.insert!()
+      hard_child = %TestChild{name: "Hard Child", parent_hard_id: parent.id} |> Repo.insert!()
+
+      assert Repo.soft_delete_all(
+               from(test_parent in TestParent, where: test_parent.id == ^parent.id),
+               cascade: true,
+               reason: "Parent archived"
+             ) == {1, nil}
+
+      assert Repo.get(TestParent, parent.id) == nil
+
+      assert Repo.get(TestParent, parent.id, with_deleted: true).deletion_reason ==
+               "Parent archived"
+
+      assert Repo.get!(TestChild, soft_child.id).id == soft_child.id
+      assert Repo.get!(TestChild, hard_child.id).id == hard_child.id
+      assert Repo.get(TestChild, soft_child.id, with_deleted: true).deleted_at == nil
+      assert Repo.get(TestChild, hard_child.id, with_deleted: true).deleted_at == nil
     end
 
     test "cascade raises on non-schema-backed queries and on depth exhaustion" do

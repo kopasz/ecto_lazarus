@@ -66,6 +66,28 @@ defmodule Lazarus.SoftDeleteHelpersTest do
                  end
   end
 
+  test "schema helper turns hard-delete attributes into generated functions" do
+    module_name = unique_module(:GeneratedHardDeleteMetadata)
+
+    Code.compile_string("""
+    defmodule #{inspect(module_name)} do
+      use Ecto.Schema
+      use Lazarus.Schema
+
+      @hard_delete_on_cascade [:audit_logs, :event_entries]
+      @hard_delete_on_replace [:audit_logs]
+
+      schema "generated_hard_delete_metadata_records" do
+        field(:label, :string)
+        soft_deletes()
+      end
+    end
+    """)
+
+    assert module_name.__hard_delete_on_cascade__() == [:audit_logs, :event_entries]
+    assert module_name.__hard_delete_on_replace__() == [:audit_logs]
+  end
+
   test "migration helper uses the per-call deleted_at type" do
     columns = table_columns(Repo, "custom_naive_deleted_at_records")
 
