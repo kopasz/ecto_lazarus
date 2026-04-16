@@ -912,6 +912,16 @@ defmodule Lazarus.RepoSoftDeleteTest do
       assert Repo.get(TestAuthor, author.id, with_deleted: true).id == author.id
     end
 
+    test "soft_delete can skip returning the deleted struct when requested" do
+      location = insert_location()
+      author = insert_author(location)
+
+      assert {:ok, nil} = Repo.soft_delete(author, return_after_delete: false)
+
+      assert Repo.get(TestAuthor, author.id) == nil
+      assert Repo.get(TestAuthor, author.id, with_deleted: true).deleted_at != nil
+    end
+
     test "soft_delete is idempotent on an already deleted struct" do
       location = insert_location()
       author = insert_author(location)
@@ -1029,6 +1039,15 @@ defmodule Lazarus.RepoSoftDeleteTest do
       assert_raise ArgumentError, ~r/cannot soft-delete an already deleted record/, fn ->
         Repo.soft_delete!(first, cascade: false)
       end
+    end
+
+    test "soft_delete! can skip returning the deleted struct when requested" do
+      location = insert_location()
+
+      assert Repo.soft_delete!(location, return_after_delete: false) == nil
+
+      assert Repo.get(TestLocation, location.id) == nil
+      assert Repo.get(TestLocation, location.id, with_deleted: true).deleted_at != nil
     end
   end
 

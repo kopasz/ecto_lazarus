@@ -15,11 +15,14 @@ defmodule Lazarus.Runtime do
   Options:
     * `:reason` - sets the deletion-reason field when the schema supports it
     * `:cascade` - cascades to associations when true (default: `true`)
+    * `:return_after_delete` - reloads and returns the soft-deleted struct on success
     * `:cascade_depth` - max cascade depth (default: `10`)
     * `:skip_associations` - associations to skip when cascading
 
-  Returns `{:ok, struct}` on success and `{:error, :not_found}` when the row
-  is already soft-deleted or no longer exists.
+  Returns `{:ok, struct}` on success by default. Pass
+  `return_after_delete: false` to get `{:ok, nil}` instead. Returns
+  `{:error, :not_found}` when the row is already soft-deleted or no longer
+  exists.
   """
   def soft_delete(repo, struct_or_changeset, opts \\ []) do
     struct =
@@ -35,7 +38,7 @@ defmodule Lazarus.Runtime do
 
     case soft_delete_all(repo, query, opts) do
       {1, nil} ->
-        {:ok, repo.get!(schema, id, with_deleted: true)}
+        {:ok, maybe_load_soft_deleted_struct(repo, schema, id, opts)}
 
       {0, nil} ->
         {:error, :not_found}
@@ -202,6 +205,14 @@ defmodule Lazarus.Runtime do
   defp root_schema(%Ecto.Query{from: %{source: {_, schema}}}) when is_atom(schema), do: schema
 
   defp schema_has_deletion_reason?(schema), do: schema_has_field?(schema, deletion_reason_field())
+
+  defp maybe_load_soft_deleted_struct(repo, schema, id, opts) do
+    if Keyword.get(opts, :return_after_delete, true) do
+      repo.get!(schema, id, with_deleted: true)
+    else
+      nil
+    end
+  end
 
   defp schema_has_field?(schema, field) when is_atom(schema) do
     function_exported?(schema, :__schema__, 1) and field in schema.__schema__(:fields)
