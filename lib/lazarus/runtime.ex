@@ -144,55 +144,6 @@ defmodule Lazarus.Runtime do
     end
   end
 
-  @doc """
-  Soft-deletes a list of structs from the same schema in one SQL statement.
-  """
-  def soft_delete_list(_repo, []), do: {0, nil}
-
-  def soft_delete_list(repo, [%schema{} | _] = structs, opts \\ []) when is_atom(schema) do
-    ensure_same_schema!(structs, schema)
-
-    ids =
-      structs
-      |> Enum.map(&Map.fetch!(&1, pk_field!(schema)))
-      |> Enum.uniq()
-
-    soft_delete_ids(repo, schema, ids, opts)
-  end
-
-  @doc """
-  Soft-deletes all rows from `query_or_schema` whose primary key is in `ids`.
-  """
-  def soft_delete_ids(repo, query_or_schema, ids, opts \\ [])
-  def soft_delete_ids(_repo, _query_or_schema, [], _opts), do: {0, nil}
-
-  def soft_delete_ids(repo, query_or_schema, ids, opts) when is_list(ids) do
-    query = Ecto.Queryable.to_query(query_or_schema)
-    schema = ensure_schema_aware_root_source!(query, "soft_delete_ids/4")
-    primary_key = pk_field!(schema)
-    deleted_at = deleted_at_value(schema)
-    reason = Keyword.get(opts, :reason)
-    deleted_at_field = deleted_at_field()
-    deletion_reason_field = deletion_reason_field()
-
-    include_reason? =
-      is_binary(reason) and is_atom(schema) and schema_has_deletion_reason?(schema)
-
-    set =
-      if include_reason? do
-        [{deleted_at_field, deleted_at}, {deletion_reason_field, reason}]
-      else
-        [{deleted_at_field, deleted_at}]
-      end
-
-    query
-    |> where(
-      [row],
-      is_nil(field(row, ^deleted_at_field)) and field(row, ^primary_key) in ^Enum.uniq(ids)
-    )
-    |> repo.update_all(set: set)
-  end
-
   defp get_cascade_associations(schema, skip) do
     schema.__schema__(:associations)
     |> Enum.map(&schema.__schema__(:association, &1))
@@ -241,12 +192,6 @@ defmodule Lazarus.Runtime do
         |> Keyword.put(:_visited, visited)
 
       soft_delete_all_with_cascade(repo, related_query, cascade_opts)
-    end
-  end
-
-  defp ensure_same_schema!([first | rest], schema) do
-    unless is_struct(first, schema) and Enum.all?(rest, &is_struct(&1, schema)) do
-      raise ArgumentError, "mixed schemas not allowed in soft_delete_list/1"
     end
   end
 

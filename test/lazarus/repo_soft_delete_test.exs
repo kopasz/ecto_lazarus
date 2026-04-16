@@ -713,106 +713,6 @@ defmodule Lazarus.RepoSoftDeleteTest do
     end
   end
 
-  describe "bulk soft delete helpers" do
-    test "soft_delete_list soft-deletes active rows and is idempotent" do
-      location = insert_location()
-      author1 = insert_author(location)
-      author2 = insert_author(location)
-      author3 = insert_author(location, %{deleted_at: now()})
-
-      assert Repo.soft_delete_list([author1, author2, author3]) == {2, nil}
-      assert Repo.soft_delete_list([author1, author2, author3]) == {0, nil}
-      assert Repo.all(TestAuthor) == []
-      assert length(Repo.all(TestAuthor, with_deleted: true)) == 3
-    end
-
-    test "soft_delete_list rejects mixed schemas" do
-      location = insert_location()
-      author = insert_author(location)
-
-      assert_raise ArgumentError, ~r/mixed schemas not allowed in soft_delete_list\/1/, fn ->
-        Repo.soft_delete_list([author, location])
-      end
-    end
-
-    test "soft_delete_ids dedupes ids and soft-deletes matching rows" do
-      location = insert_location()
-      author1 = insert_author(location)
-      author2 = insert_author(location)
-      author3 = insert_author(location)
-
-      assert Lazarus.soft_delete_ids(Repo, TestAuthor, [author1.id, author3.id, author1.id]) ==
-               {2, nil}
-
-      remaining_ids = Repo.all(from(author in TestAuthor, select: author.id))
-      assert remaining_ids == [author2.id]
-    end
-
-    test "soft_delete_ids accepts a scoped query" do
-      location1 = insert_location()
-      location2 = insert_location()
-      author1 = insert_author(location1)
-      _author2 = insert_author(location1)
-      author3 = insert_author(location2)
-
-      scoped = from(author in TestAuthor, where: author.test_location_id == ^location1.id)
-
-      assert Lazarus.soft_delete_ids(Repo, scoped, [author1.id, author3.id]) == {1, nil}
-
-      assert Repo.aggregate(
-               from(author in TestAuthor, where: author.test_location_id == ^location1.id),
-               :count
-             ) == 1
-
-      assert Repo.aggregate(
-               from(author in TestAuthor, where: author.test_location_id == ^location2.id),
-               :count
-             ) == 1
-    end
-
-    test "soft_delete_ids and soft_delete_list handle empty inputs" do
-      assert Lazarus.soft_delete_ids(Repo, TestAuthor, []) == {0, nil}
-      assert Lazarus.Runtime.soft_delete_list(Repo, []) == {0, nil}
-    end
-
-    test "soft_delete_ids raises for unsupported raw source queries" do
-      location = insert_location()
-      author = insert_author(location)
-
-      query =
-        from(row in "test_authors",
-          where: field(row, :id) == ^author.id,
-          select: field(row, :id)
-        )
-
-      assert_raise ArgumentError, ~r/soft_delete_ids\/4 requires a schema-aware source/, fn ->
-        Lazarus.soft_delete_ids(Repo, query, [author.id])
-      end
-    end
-
-    test "soft_delete_ids raises for subquery roots" do
-      location = insert_location()
-      author = insert_author(location)
-
-      inner =
-        from(active_author in TestAuthor,
-          where: active_author.test_location_id == ^location.id,
-          select: active_author
-        )
-
-      query =
-        from(author in subquery(inner),
-          where: author.id == ^author.id
-        )
-
-      assert_raise ArgumentError,
-                   ~r/soft_delete_ids\/4 does not support subquery roots.*update_all cannot target/u,
-                   fn ->
-                     Lazarus.soft_delete_ids(Repo, query, [author.id])
-                   end
-    end
-  end
-
   describe "soft_delete_all and hard delete escape hatches" do
     test "soft_delete_all respects the query scope" do
       location1 = insert_location()
@@ -1019,11 +919,10 @@ defmodule Lazarus.RepoSoftDeleteTest do
       assert Repo.soft_delete(first) == {:error, :not_found}
     end
 
-    test "soft_delete and bulk helpers persist deletion_reason" do
+    test "soft_delete and soft_delete_all persist deletion_reason" do
       location = insert_location()
       author1 = insert_author(location)
       author2 = insert_author(location)
-      author3 = insert_author(location)
 
       assert {:ok, deleted} = Repo.soft_delete(author1, reason: "User requested closure")
       assert deleted.deletion_reason == "User requested closure"
@@ -1032,13 +931,11 @@ defmodule Lazarus.RepoSoftDeleteTest do
                reason: "Bulk cleanup"
              ) == {1, nil}
 
-      assert Repo.soft_delete_list([author3], reason: "Privacy request") == {1, nil}
-
       reasons =
         Repo.all(from(author in TestAuthor, order_by: author.id), with_deleted: true)
         |> Enum.map(& &1.deletion_reason)
 
-      assert reasons == ["User requested closure", "Bulk cleanup", "Privacy request"]
+      assert reasons == ["User requested closure", "Bulk cleanup"]
     end
 
     test "soft_delete with cascade: false persists deletion_reason on the non-cascading path" do
@@ -1410,22 +1307,17 @@ defmodule Lazarus.RepoSoftDeleteTest do
       assert Repo.get(TestAuthor, author2.id, with_deleted: true).id == author2.id
     end
 
-    test "bulk helpers accept an explicit repo and respect scoped queries" do
+    test "soft_delete_all accepts an explicit repo and respects scoped queries" do
       location1 = insert_location()
       location2 = insert_location()
       bulk1 = insert_author(location1)
       bulk2 = insert_author(location1)
       kept = insert_author(location2)
-      listed1 = insert_author(location2)
-      listed2 = insert_author(location2)
 
       scoped_query =
         from(author in TestAuthor, where: author.test_location_id == ^location1.id)
 
       assert Lazarus.soft_delete_all(Repo, scoped_query, reason: "Bulk cleanup") == {2, nil}
-
-      assert Lazarus.soft_delete_list(Repo, [listed1, listed2], reason: "Privacy request") ==
-               {2, nil}
 
       refute Repo.get(TestAuthor, bulk1.id)
       refute Repo.get(TestAuthor, bulk2.id)
@@ -1434,7 +1326,7 @@ defmodule Lazarus.RepoSoftDeleteTest do
       deleted_rows =
         Repo.all(
           from(author in TestAuthor,
-            where: author.id in ^[bulk1.id, bulk2.id, listed1.id, listed2.id],
+            where: author.id in ^[bulk1.id, bulk2.id],
             select: {author.id, author.deletion_reason}
           ),
           with_deleted: true
@@ -1443,9 +1335,7 @@ defmodule Lazarus.RepoSoftDeleteTest do
 
       assert deleted_rows == %{
                bulk1.id => "Bulk cleanup",
-               bulk2.id => "Bulk cleanup",
-               listed1.id => "Privacy request",
-               listed2.id => "Privacy request"
+               bulk2.id => "Bulk cleanup"
              }
     end
   end

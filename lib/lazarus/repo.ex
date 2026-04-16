@@ -45,10 +45,6 @@ defmodule Lazarus.Repo do
         Lazarus.Runtime.soft_delete!(__MODULE__, struct, opts)
       end
 
-      @doc "Soft-deletes a list of structs by setting the deleted-at field."
-      def soft_delete_list(structs, opts \\ []) do
-        Lazarus.Runtime.soft_delete_list(__MODULE__, structs, opts)
-      end
 
       @doc "Soft-deletes all rows matching a query by setting the deleted-at field."
       def soft_delete_all(queryable, opts \\ []) do

@@ -61,20 +61,6 @@ defmodule Lazarus do
   end
 
   @doc """
-  Soft-deletes a list of structs from the same schema.
-  """
-  def soft_delete_list(repo, structs, opts \\ []) do
-    Lazarus.Runtime.soft_delete_list(repo, structs, opts)
-  end
-
-  @doc """
-  Soft-deletes all rows from a schema or query whose primary key is in `ids`.
-  """
-  def soft_delete_ids(repo, query_or_schema, ids, opts \\ []) do
-    Lazarus.Runtime.soft_delete_ids(repo, query_or_schema, ids, opts)
-  end
-
-  @doc """
   Recursively applies soft-delete filtering to an Ecto query unless
   `with_deleted: true` is given.
   """
