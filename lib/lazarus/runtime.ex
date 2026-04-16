@@ -17,6 +17,9 @@ defmodule Lazarus.Runtime do
     * `:cascade` - cascades to associations when true (default: `true`)
     * `:cascade_depth` - max cascade depth (default: `10`)
     * `:skip_associations` - associations to skip when cascading
+
+  Returns `{:ok, struct}` on success and `{:error, :not_found}` when the row
+  is already soft-deleted or no longer exists.
   """
   def soft_delete(repo, struct_or_changeset, opts \\ []) do
     struct =
@@ -25,38 +28,6 @@ defmodule Lazarus.Runtime do
         data -> data
       end
 
-    if Keyword.get(opts, :cascade, true) do
-      soft_delete_with_cascade(repo, struct, opts)
-    else
-      soft_delete_without_cascade(repo, struct, opts)
-    end
-  end
-
-  defp soft_delete_without_cascade(repo, struct, opts) do
-    schema = struct.__struct__
-    now = deleted_at_value(schema)
-    reason = Keyword.get(opts, :reason)
-    deleted_at_field = deleted_at_field()
-    deletion_reason_field = deletion_reason_field()
-
-    base = %{deleted_at_field => now}
-
-    include_reason? =
-      is_binary(reason) and schema_has_deletion_reason?(schema)
-
-    changes =
-      if include_reason? do
-        Map.put(base, deletion_reason_field, reason)
-      else
-        base
-      end
-
-    struct
-    |> Ecto.Changeset.change(changes)
-    |> repo.update()
-  end
-
-  defp soft_delete_with_cascade(repo, struct, opts) do
     schema = struct.__struct__
     pk_field = pk_field!(schema)
     id = Map.fetch!(struct, pk_field)

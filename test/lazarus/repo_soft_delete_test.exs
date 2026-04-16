@@ -10,6 +10,7 @@ defmodule Lazarus.RepoSoftDeleteTest do
   alias Lazarus.TestSchemas.{
     BypassSchema,
     TestAccount,
+    TestAccountNoHardDelete,
     TestAuthor,
     TestChild,
     TestComment,
@@ -963,6 +964,45 @@ defmodule Lazarus.RepoSoftDeleteTest do
       assert Repo.get(TestAuthor, author.id, with_deleted: true).deleted_at == nil
     end
 
+    test "soft_delete with cascade: false returns not_found for already deleted rows" do
+      location = insert_location()
+
+      assert {:ok, first} = Repo.soft_delete(location, cascade: false)
+
+      reloaded = Repo.get!(TestLocation, location.id, with_deleted: true)
+
+      assert first.deleted_at != nil
+      assert Repo.soft_delete(reloaded, cascade: false) == {:error, :not_found}
+    end
+
+    test "soft_delete with cascade: false returns not_found when the row no longer exists" do
+      location = insert_location()
+      assert {:ok, _} = Repo.hard_delete(location)
+
+      assert Repo.soft_delete(location, cascade: false) == {:error, :not_found}
+    end
+
+    test "soft_delete with cascade: true returns not_found for already deleted rows" do
+      location = insert_location()
+      author = insert_author(location)
+
+      assert {:ok, first} = Repo.soft_delete(location, cascade: true)
+
+      reloaded = Repo.get!(TestLocation, location.id, with_deleted: true)
+
+      assert first.deleted_at != nil
+      assert Repo.get(TestAuthor, author.id) == nil
+      assert Repo.get(TestAuthor, author.id, with_deleted: true).deleted_at != nil
+      assert Repo.soft_delete(reloaded, cascade: true) == {:error, :not_found}
+    end
+
+    test "soft_delete with cascade: true returns not_found when the row no longer exists" do
+      location = insert_location()
+      assert {:ok, _} = Repo.hard_delete(location)
+
+      assert Repo.soft_delete(location, cascade: true) == {:error, :not_found}
+    end
+
     test "soft_delete! rolls back with the transaction and raises on double delete" do
       location = insert_location()
       author = insert_author(location)
@@ -979,6 +1019,15 @@ defmodule Lazarus.RepoSoftDeleteTest do
 
       assert_raise ArgumentError, ~r/cannot soft-delete an already deleted record/, fn ->
         Repo.soft_delete!(first)
+      end
+    end
+
+    test "soft_delete! with cascade: false raises on repeated deletes too" do
+      location = insert_location()
+      first = Repo.soft_delete!(location, cascade: false)
+
+      assert_raise ArgumentError, ~r/cannot soft-delete an already deleted record/, fn ->
+        Repo.soft_delete!(first, cascade: false)
       end
     end
   end
@@ -1185,6 +1234,28 @@ defmodule Lazarus.RepoSoftDeleteTest do
       assert Repo.get(TestAccount, account.id, with_deleted: true).deleted_at != nil
       assert Repo.get(TestToken, token1.id) == nil
       assert Repo.get(TestToken, token2.id) == nil
+    end
+
+    test "cascade raises when a child association lacks deleted_at and is not hard-delete-configured" do
+      account =
+        %TestAccountNoHardDelete{}
+        |> Ecto.Changeset.change(%{email: "no-hard-delete@example.com", name: "No Hard Delete"})
+        |> Repo.insert!()
+
+      _token =
+        %TestToken{}
+        |> Ecto.Changeset.change(%{
+          token: "token_without_deleted_at",
+          expires_at: DateTime.add(DateTime.utc_now(), 3600, :second),
+          test_account_id: account.id
+        })
+        |> Repo.insert!()
+
+      assert_raise ArgumentError, ~r/does not define :deleted_at/, fn ->
+        Repo.soft_delete_all(
+          from(test_account in TestAccountNoHardDelete, where: test_account.id == ^account.id)
+        )
+      end
     end
 
     test "3-level cascades propagate deletion_reason through the graph" do

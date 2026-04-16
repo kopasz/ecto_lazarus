@@ -83,7 +83,28 @@ defmodule Lazarus.TestSchemas.TestAccount do
     field(:email, :string)
     field(:name, :string)
 
-    has_many(:test_tokens, Lazarus.TestSchemas.TestToken, on_delete: :delete_all)
+    has_many(:test_tokens, Lazarus.TestSchemas.TestToken,
+      on_delete: :delete_all,
+      foreign_key: :test_account_id
+    )
+
+    soft_deletes()
+    timestamps()
+  end
+end
+
+defmodule Lazarus.TestSchemas.TestAccountNoHardDelete do
+  @moduledoc false
+  use Lazarus.TestSchema
+
+  schema "test_accounts" do
+    field(:email, :string)
+    field(:name, :string)
+
+    has_many(:test_tokens, Lazarus.TestSchemas.TestToken,
+      on_delete: :delete_all,
+      foreign_key: :test_account_id
+    )
 
     soft_deletes()
     timestamps()
