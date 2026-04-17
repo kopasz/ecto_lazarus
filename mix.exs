@@ -12,7 +12,33 @@ defmodule Lazarus.MixProject do
       package: package(),
       docs: [
         main: "readme",
-        extras: ["README.md"]
+        source_url: "https://github.com/kopasz/ecto_lazarus",
+        extras: [
+          "README.md",
+          "guides/repo-module-setup.md",
+          "guides/schema-setup.md",
+          "guides/migration-setup.md",
+          "guides/fetch-and-delete-apis.md",
+          "guides/query-support.md",
+          "guides/cascade-soft-deletes.md",
+          "guides/assoc-replace.md"
+        ],
+        groups_for_extras: [
+          Overview: ["README.md"],
+          Guides: [
+            "guides/repo-module-setup.md",
+            "guides/schema-setup.md",
+            "guides/migration-setup.md",
+            "guides/fetch-and-delete-apis.md",
+            "guides/query-support.md",
+            "guides/cascade-soft-deletes.md",
+            "guides/assoc-replace.md"
+          ]
+        ],
+        groups_for_modules: [
+          "Primary API": [Lazarus, Lazarus.Schema, Lazarus.Migrations],
+          "Lower-level API": [Lazarus.Repo, Lazarus.Runtime, Lazarus.Query]
+        ]
       ],
       aliases: aliases(),
       deps: deps(),
@@ -29,7 +55,10 @@ defmodule Lazarus.MixProject do
 
   defp package do
     [
-      licenses: ["MIT"]
+      licenses: ["MIT"],
+      links: %{
+        "GitHub" => "https://github.com/kopasz/ecto_lazarus"
+      }
     ]
   end
 

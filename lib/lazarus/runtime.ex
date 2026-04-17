@@ -1,16 +1,35 @@
 defmodule Lazarus.Runtime do
   @moduledoc """
-  Repo-agnostic soft-delete operations.
+  Lower-level soft-delete operations that accept an explicit Repo module.
 
-  These functions power the Repo API injected by `use Lazarus`, but they
-  can also be called directly if you want to pass a Repo module explicitly.
+  These functions power the Repo API injected by `use Lazarus`, but can also be
+  called directly when you want Lazarus behavior without going through
+  Repo-injected functions.
+
+  Most applications should use the functions injected into their Repo or the
+  delegators on `Lazarus`. This module is mainly useful in tests, helper
+  modules, or advanced integrations.
+
+  ## Common options
+
+    * `:reason` - persists a deletion reason when the schema includes the field
+    * `:cascade` - cascades through eligible associations when true
+    * `:return_after_delete` - reloads and returns the soft-deleted struct when
+      true
+    * `:skip_associations` - skips selected association fields during cascade
+    * `:cascade_depth` - caps recursive cascade depth
+
+  Cascading requires a schema-backed query root because association metadata is
+  read from the Ecto schema definitions. For the behavior of cascades and
+  `on_replace`, see the "Cascade Soft-Deletes" and "Assoc Replace" guides.
   """
 
   import Ecto.Query
   alias Lazarus.Config
 
   @doc """
-  Soft-deletes a single Ecto schema struct by setting its deleted-at field.
+  Soft-deletes a single Ecto schema struct or changeset by setting its
+  deleted-at field.
 
   Options:
     * `:reason` - sets the deletion-reason field when the schema supports it
@@ -46,7 +65,21 @@ defmodule Lazarus.Runtime do
   end
 
   @doc """
-  Soft-deletes a single struct and raises on failure.
+  Soft-deletes a single struct or changeset and raises on failure.
+
+  ## Returns
+
+    * the deleted struct on success by default
+    * `nil` on success when `return_after_delete: false` is passed
+
+  ## Options
+
+  Accepts the same options as `soft_delete/3`.
+
+  ## Raises
+
+    * `ArgumentError` when the row was already soft-deleted or no longer
+      exists
   """
   def soft_delete!(repo, struct, opts \\ []) do
     case soft_delete(repo, struct, opts) do
@@ -60,6 +93,29 @@ defmodule Lazarus.Runtime do
 
   @doc """
   Soft-deletes all records matching the given query.
+
+  ## Returns
+
+    * `{count, nil}` when the query does not include a `select`
+    * `{count, returned}` when the query includes a `select`, matching the
+      usual Ecto bulk-update return shape
+
+  ## Options
+
+    * `:reason` - string reason persisted to `deletion_reason` when the schema
+      includes that field
+    * `:cascade` - boolean controlling whether eligible associations are
+      cascaded (accepted values: `true`, `false`; default: `true`)
+    * `:skip_associations` - list of association field names to skip during
+      cascading, such as `[:comments, :ratings]`
+    * `:cascade_depth` - non-negative integer recursion cap for cascading
+      (default: `10`; values less than or equal to `0` raise when cascading is
+      enabled)
+
+  ## Query Requirements
+
+  With `cascade: true`, the query root must be schema-backed. Raw-table and
+  subquery roots are rejected for soft-delete writes.
   """
   def soft_delete_all(repo, queryable, opts \\ []) do
     if Keyword.get(opts, :cascade, true) do

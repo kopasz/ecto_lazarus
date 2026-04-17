@@ -1,8 +1,18 @@
 defmodule Lazarus.Schema do
   @moduledoc """
-  Schema helpers for soft-delete-enabled Ecto schemas.
+  Schema macros for soft-delete-enabled Ecto schemas.
 
-  Usage:
+  This is the schema-facing part of Lazarus. Use it in any schema that should
+  carry soft-delete fields or schema-level deletion metadata.
+
+  ## What it provides
+
+    * `soft_deletes/1` - adds the `deleted_at` field and optional `deletion_reason` field
+    * `@soft_deletes_opts` - module-level defaults for `soft_deletes/1`
+    * `@hard_delete_on_cascade` - associations that should hard-delete during parent cascades
+    * `@hard_delete_on_replace` - associations that should hard-delete during `on_replace` flows
+
+  ## Example
 
       defmodule MyApp.Post do
         use Ecto.Schema
@@ -13,13 +23,33 @@ defmodule Lazarus.Schema do
         end
       end
 
-  Schemas can also opt specific associations into hard-deletion for cascades or
-  `on_replace` flows:
+  ## Module defaults
 
-      @hard_delete_on_cascade [:comments]
-      @hard_delete_on_replace [:audit_logs]
+  Configure defaults for every `soft_deletes/1` call in the module:
+
+      @soft_deletes_opts [
+        include_reason: true,
+        deleted_at_type: :utc_datetime_usec
+      ]
+
+      schema "posts" do
+        soft_deletes()
+      end
+
+  ## Per-call options
+
+      schema "posts" do
+        soft_deletes(
+          include_reason: true,
+          deleted_at_type: :utc_datetime_usec
+        )
+      end
+
+  The exact cascade and association-replacement rules are covered in the
+  "Cascade Soft-Deletes" and "Assoc Replace" guides.
   """
 
+  @doc false
   defmacro __using__(_opts) do
     quote do
       import unquote(__MODULE__), only: [soft_deletes: 0, soft_deletes: 1]
@@ -39,6 +69,9 @@ defmodule Lazarus.Schema do
       `:utc_datetime`, `:utc_datetime_usec`, `:naive_datetime`, `:naive_datetime_usec`
       (default: `:utc_datetime_usec`)
     * `:include_reason` - adds the deletion-reason field when true (default: `true`)
+
+  Options passed here are merged on top of any `@soft_deletes_opts` configured
+  in the schema module.
   """
   defmacro soft_deletes(opts \\ []) do
     deleted_at_field = Lazarus.Config.deleted_at_field()
@@ -64,6 +97,7 @@ defmodule Lazarus.Schema do
     end
   end
 
+  @doc false
   defmacro __before_compile__(env) do
     hard_delete_on_cascade = Module.get_attribute(env.module, :hard_delete_on_cascade) || []
     hard_delete_on_replace = Module.get_attribute(env.module, :hard_delete_on_replace) || []

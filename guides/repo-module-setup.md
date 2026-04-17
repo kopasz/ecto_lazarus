@@ -1,0 +1,64 @@
+# Repo Module Setup
+
+## Basic usage
+
+Simply add `use Lazarus` to your repo module:
+
+```elixir
+defmodule MyApp.Repo do
+  use Ecto.Repo, otp_app: :my_app, adapter: Ecto.Adapters.Postgres
+  use Lazarus
+end
+```
+
+That does three things:
+
+- Blocks direct `Repo.delete*` and `Repo.delete_all*` calls unless the schema or table is bypassed
+- Adds explicit `Repo.soft_delete*` and `Repo.hard_delete*` functions
+- Filters soft-deleted rows out of normal reads by default
+
+## Bypassing schemas and tables
+
+If your repo absolutely NEEDS to run original `delete` and `delete_all` functions on specific schemas/tables, you can whitelist schema modules and table names by passing in list of schemas as `bypass_schemas` and list of table names as `bypass_tables`.
+
+Please note that these options are not meant to be used to bypass schemas or tables accessible to you from within your project - they were designed with third party modules/libraries in mind that run `delete` and `delete_all` functions on your repo (e.g. when Oban deletes jobs from `oban_jobs` table).
+
+### Example
+
+```elixir
+use Lazarus,
+  bypass_schemas: [SessionToken],
+  bypass_tables: ["audit_logs"]
+```
+
+### Which option should you use?
+
+- `bypass_schemas` whitelists **schemas and their source tables**
+- `bypass_tables` whitelists **tables only** (useful for schema-less tables)
+
+If you have a schema module `SessionToken` with a table `"session_tokens"`, bypassing just the schema module is sufficient enough, e.g. `bypass_schemas: [SessionToken]`. Adding the table name to `bypass_tables` is redundant.
+
+If your database has a table and no schema for it, you can bypass it by name, e.g. `bypass_tables: ["audit_logs"]`.
+
+If you have a schema for your table, and you decide to only bypass the table name and not the schema module itself (for whatever reason), you might end up with some inconsistent bypass results:
+
+```elixir
+# Success (queries)
+Repo.delete_all(from t in SessionToken, where: t.expires_at < ^DateTime.utc_now())
+Repo.delete_all(from t in "session_tokens", where: field(t, :expires_at) < ^DateTime.utc_now())
+
+# Error (schemas, changesets)
+Repo.delete(session_token)
+Repo.delete(session_token_changeset)
+Repo.delete_all(SessionToken)
+```
+
+### Real-world example with Oban
+
+Bypasses `Oban.Job` schema with `"oban_jobs"` table, and a schema-less `"oban_peers"` table
+
+```elixir
+use Lazarus,
+  bypass_schemas: [Oban.Job],
+  bypass_tables: ["oban_peers"]
+```

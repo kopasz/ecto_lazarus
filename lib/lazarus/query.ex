@@ -1,6 +1,12 @@
 defmodule Lazarus.Query do
   @moduledoc """
-  Query helpers for filtering soft-deleted rows.
+  Lower-level query helper used to filter soft-deleted rows from reads.
+
+  Most applications will not call this module directly. The same behavior is
+  normally reached through `use Lazarus` or `Lazarus.deep_filter_soft_deleted/2`.
+
+  It filters schema-backed query roots and joined sources, and recurses into
+  subqueries and query combinations.
   """
 
   import Ecto.Query
@@ -9,6 +15,8 @@ defmodule Lazarus.Query do
   @doc """
   Recursively applies soft-delete filtering to a query unless
   `with_deleted: true` is given.
+
+  Non-query values are returned unchanged.
   """
   def deep_filter_soft_deleted(%Ecto.Query{} = query, opts) do
     opts = with_derived_raw_sources(opts, query)
