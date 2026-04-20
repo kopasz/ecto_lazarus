@@ -912,14 +912,108 @@ defmodule Lazarus.RepoSoftDeleteTest do
       assert Repo.get(TestAuthor, author.id, with_deleted: true).id == author.id
     end
 
-    test "soft_delete can skip returning the deleted struct when requested" do
-      location = insert_location()
+    test "soft_delete returns an updated in-memory struct and unloads associations" do
+      original_address = "Original address"
+      updated_address = "Updated in database"
+      location = insert_location(%{address: original_address})
       author = insert_author(location)
+      location = Repo.preload(location, :test_authors)
 
-      assert {:ok, nil} = Repo.soft_delete(author, return_after_delete: false)
+      assert Enum.map(location.test_authors, & &1.id) == [author.id]
 
-      assert Repo.get(TestAuthor, author.id) == nil
-      assert Repo.get(TestAuthor, author.id, with_deleted: true).deleted_at != nil
+      # Mutate the row after loading the struct so this test proves the return
+      # value came from memory rather than from a fresh database load.
+      Repo.update_all(
+        from(test_location in TestLocation, where: test_location.id == ^location.id),
+        set: [address: updated_address]
+      )
+
+      assert {:ok, deleted} =
+               Repo.soft_delete(
+                 location,
+                 cascade: false,
+                 reason: "Archive request",
+                 reload_after_delete: false
+               )
+
+      assert deleted.deleted_at != nil
+      assert deleted.deletion_reason == "Archive request"
+      assert deleted.address == original_address
+      assert %Ecto.Association.NotLoaded{} = deleted.test_authors
+
+      reloaded = Repo.get(TestLocation, location.id, with_deleted: true)
+      assert reloaded.address == updated_address
+      assert reloaded.deleted_at == deleted.deleted_at
+      assert reloaded.deletion_reason == deleted.deletion_reason
+    end
+
+    test "soft_delete can load the deleted struct from the database per call" do
+      original_address = "Original address"
+      updated_address = "Updated in database"
+      location = insert_location(%{address: original_address})
+      author = insert_author(location)
+      location = Repo.preload(location, :test_authors)
+
+      assert Enum.map(location.test_authors, & &1.id) == [author.id]
+
+      # This is the inverse of the in-memory test: a fresh load should see
+      # database changes made after the original struct was loaded.
+      Repo.update_all(
+        from(test_location in TestLocation, where: test_location.id == ^location.id),
+        set: [address: updated_address]
+      )
+
+      assert {:ok, deleted} =
+               Repo.soft_delete(location, cascade: false, reload_after_delete: true)
+
+      assert deleted.deleted_at != nil
+      assert deleted.address == updated_address
+      assert %Ecto.Association.NotLoaded{} = deleted.test_authors
+
+      assert Repo.get(TestLocation, location.id, with_deleted: true).deleted_at ==
+               deleted.deleted_at
+    end
+
+    test "soft_delete respects repo config and explicit reload_after_delete overrides" do
+      repo_config = Application.fetch_env!(:lazarus, Repo)
+      on_exit(fn -> Application.put_env(:lazarus, Repo, repo_config) end)
+      Application.put_env(:lazarus, Repo, Keyword.put(repo_config, :reload_after_delete, true))
+
+      config_location = insert_location(%{address: "Config original address"})
+      _config_author = insert_author(config_location)
+      config_location = Repo.preload(config_location, :test_authors)
+
+      Repo.update_all(
+        from(test_location in TestLocation, where: test_location.id == ^config_location.id),
+        set: [address: "Config updated address"]
+      )
+
+      assert {:ok, config_deleted} =
+               Repo.soft_delete(config_location, cascade: false)
+
+      assert config_deleted.deleted_at != nil
+      assert config_deleted.address == "Config updated address"
+      assert %Ecto.Association.NotLoaded{} = config_deleted.test_authors
+
+      override_location = insert_location(%{address: "Override original address"})
+      _override_author = insert_author(override_location)
+      override_location = Repo.preload(override_location, :test_authors)
+
+      Repo.update_all(
+        from(test_location in TestLocation, where: test_location.id == ^override_location.id),
+        set: [address: "Override updated address"]
+      )
+
+      assert {:ok, override_deleted} =
+               Repo.soft_delete(
+                 override_location,
+                 cascade: false,
+                 reload_after_delete: false
+               )
+
+      assert override_deleted.deleted_at != nil
+      assert override_deleted.address == "Override original address"
+      assert %Ecto.Association.NotLoaded{} = override_deleted.test_authors
     end
 
     test "soft_delete is idempotent on an already deleted struct" do
@@ -1039,15 +1133,6 @@ defmodule Lazarus.RepoSoftDeleteTest do
       assert_raise ArgumentError, ~r/cannot soft-delete an already deleted record/, fn ->
         Repo.soft_delete!(first, cascade: false)
       end
-    end
-
-    test "soft_delete! can skip returning the deleted struct when requested" do
-      location = insert_location()
-
-      assert Repo.soft_delete!(location, return_after_delete: false) == nil
-
-      assert Repo.get(TestLocation, location.id) == nil
-      assert Repo.get(TestLocation, location.id, with_deleted: true).deleted_at != nil
     end
   end
 
@@ -1180,6 +1265,29 @@ defmodule Lazarus.RepoSoftDeleteTest do
       _author2 = insert_author(location2)
       deleted_location2 = Repo.soft_delete!(location2, cascade: true)
       assert deleted_location2.deleted_at != nil
+    end
+
+    test "single-struct soft_delete with preloaded associations returns those associations as NotLoaded" do
+      post = insert_post()
+      comment1 = insert_comment(post)
+      comment2 = insert_comment(post)
+
+      post = Repo.preload(post, :test_comments)
+
+      assert Enum.sort(Enum.map(post.test_comments, & &1.id)) ==
+               Enum.sort([comment1.id, comment2.id])
+
+      assert {:ok, deleted_post} =
+               Repo.soft_delete(
+                 post,
+                 reason: "deleted by user",
+                 cascade: true,
+                 reload_after_delete: false
+               )
+
+      assert deleted_post.deleted_at
+      assert deleted_post.deletion_reason == "deleted by user"
+      assert %Ecto.Association.NotLoaded{} = deleted_post.test_comments
     end
 
     test "cascade ignores associations without on_delete: :delete_all" do

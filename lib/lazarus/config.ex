@@ -39,6 +39,14 @@ defmodule Lazarus.Config do
 
   def migration_soft_deletes(_repo), do: []
 
+  def reload_after_delete(repo) when is_atom(repo) do
+    repo
+    |> repo_config()
+    |> Keyword.get(:reload_after_delete, false)
+  end
+
+  def reload_after_delete(_repo), do: false
+
   defp repo_config(repo) do
     if function_exported?(repo, :config, 0) do
       repo.config()

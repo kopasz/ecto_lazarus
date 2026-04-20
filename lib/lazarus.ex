@@ -61,8 +61,7 @@ defmodule Lazarus do
 
   ## Returns
 
-    * `{:ok, struct}` on success by default
-    * `{:ok, nil}` on success when `return_after_delete: false` is passed
+    * `{:ok, struct}` on success
     * `{:error, :not_found}` when the row was already soft-deleted or no
       longer exists
 
@@ -72,9 +71,13 @@ defmodule Lazarus do
       includes that field
     * `:cascade` - boolean controlling whether eligible associations are
       cascaded (accepted values: `true`, `false`; default: `true`)
-    * `:return_after_delete` - boolean controlling whether Lazarus reloads and
-      returns the soft-deleted struct (accepted values: `true`, `false`;
-      default: `true`)
+    * `:reload_after_delete` - boolean controlling whether Lazarus reloads the
+      soft-deleted struct from the database after deletion (accepted values:
+      `true`, `false`; default: repo config `:reload_after_delete`, then
+      `false`). The default in-memory return avoids an additional database call
+      and is faster, but may be less accurate than a fresh load; associations
+      on the returned struct are reset to `Ecto.Association.NotLoaded`. Loading
+      after deletion is more accurate, but costs one additional database call.
     * `:skip_associations` - list of association field names to skip during
       cascading, such as `[:comments, :ratings]`
     * `:cascade_depth` - non-negative integer recursion cap for cascading
@@ -85,7 +88,7 @@ defmodule Lazarus do
 
       {:ok, deleted_post} = Lazarus.soft_delete(MyApp.Repo, post)
       {:ok, deleted_post} = Lazarus.soft_delete(MyApp.Repo, post, reason: "Deleted by user")
-      {:ok, nil} = Lazarus.soft_delete(MyApp.Repo, post, return_after_delete: false)
+      {:ok, deleted_post} = Lazarus.soft_delete(MyApp.Repo, post, reload_after_delete: true)
   """
   def soft_delete(repo, struct_or_changeset, opts \\ []) do
     Lazarus.Runtime.soft_delete(repo, struct_or_changeset, opts)
@@ -99,8 +102,7 @@ defmodule Lazarus do
 
   ## Returns
 
-    * the deleted struct on success by default
-    * `nil` on success when `return_after_delete: false` is passed
+    * the deleted struct on success
 
   ## Options
 
@@ -115,7 +117,7 @@ defmodule Lazarus do
 
       deleted_post = Lazarus.soft_delete!(MyApp.Repo, post)
       deleted_post = Lazarus.soft_delete!(MyApp.Repo, post, reason: "Moderator action")
-      nil = Lazarus.soft_delete!(MyApp.Repo, post, return_after_delete: false)
+      deleted_post = Lazarus.soft_delete!(MyApp.Repo, post, reload_after_delete: true)
   """
   def soft_delete!(repo, struct_or_changeset, opts \\ []) do
     Lazarus.Runtime.soft_delete!(repo, struct_or_changeset, opts)

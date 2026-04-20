@@ -14,8 +14,8 @@ defmodule Lazarus.Runtime do
 
     * `:reason` - persists a deletion reason when the schema includes the field
     * `:cascade` - cascades through eligible associations when true
-    * `:return_after_delete` - reloads and returns the soft-deleted struct when
-      true
+    * `:reload_after_delete` - reloads the soft-deleted struct from the database
+      when true
     * `:skip_associations` - skips selected association fields during cascade
     * `:cascade_depth` - caps recursive cascade depth
 
@@ -34,14 +34,20 @@ defmodule Lazarus.Runtime do
   Options:
     * `:reason` - sets the deletion-reason field when the schema supports it
     * `:cascade` - cascades to associations when true (default: `true`)
-    * `:return_after_delete` - reloads and returns the soft-deleted struct on success
+    * `:reload_after_delete` - loads the soft-deleted struct from the database on
+      success (default: repo config `:reload_after_delete`, then `false`). The
+      default in-memory return avoids an additional database call and is faster,
+      but may be less accurate than a fresh load; associations on the returned
+      struct are reset to `Ecto.Association.NotLoaded`. Loading after deletion
+      is more accurate, but costs one additional database call.
     * `:cascade_depth` - max cascade depth (default: `10`)
     * `:skip_associations` - associations to skip when cascading
 
-  Returns `{:ok, struct}` on success by default. Pass
-  `return_after_delete: false` to get `{:ok, nil}` instead. Returns
-  `{:error, :not_found}` when the row is already soft-deleted or no longer
-  exists.
+  Returns `{:ok, struct}` on success. By default Lazarus returns an updated
+  in-memory struct with associations reset to `Ecto.Association.NotLoaded`;
+  when `reload_after_delete: true` is enabled per-call or via repo config, it
+  reloads the row instead. Returns `{:error, :not_found}` when the row is
+  already soft-deleted or no longer exists.
   """
   def soft_delete(repo, struct_or_changeset, opts \\ []) do
     struct =
@@ -54,10 +60,12 @@ defmodule Lazarus.Runtime do
     pk_field = pk_field!(schema)
     id = Map.fetch!(struct, pk_field)
     query = from(row in schema, where: field(row, ^pk_field) == ^id)
+    set = soft_delete_set(schema, opts)
+    update_opts = Keyword.put(opts, :_lazarus_soft_delete_set, {schema, set})
 
-    case soft_delete_all(repo, query, opts) do
+    case soft_delete_all(repo, query, update_opts) do
       {1, nil} ->
-        {:ok, maybe_load_soft_deleted_struct(repo, schema, id, opts)}
+        {:ok, maybe_load_soft_deleted_struct(repo, struct, schema, id, set, opts)}
 
       {0, nil} ->
         {:error, :not_found}
@@ -69,8 +77,7 @@ defmodule Lazarus.Runtime do
 
   ## Returns
 
-    * the deleted struct on success by default
-    * `nil` on success when `return_after_delete: false` is passed
+    * the deleted struct on success
 
   ## Options
 
@@ -128,20 +135,8 @@ defmodule Lazarus.Runtime do
   defp soft_delete_all_without_cascade(repo, queryable, opts) do
     query = Ecto.Queryable.to_query(queryable)
     schema = ensure_schema_aware_root_source!(query, "soft_delete_all/3")
-    now = deleted_at_value(schema)
-    reason = Keyword.get(opts, :reason)
     deleted_at_field = deleted_at_field()
-    deletion_reason_field = deletion_reason_field()
-
-    include_reason? =
-      is_binary(reason) and is_atom(schema) and schema_has_deletion_reason?(schema)
-
-    set =
-      if include_reason? do
-        [{deleted_at_field, now}, {deletion_reason_field, reason}]
-      else
-        [{deleted_at_field, now}]
-      end
+    set = soft_delete_set(schema, opts)
 
     query
     |> where([row], is_nil(field(row, ^deleted_at_field)))
@@ -262,11 +257,49 @@ defmodule Lazarus.Runtime do
 
   defp schema_has_deletion_reason?(schema), do: schema_has_field?(schema, deletion_reason_field())
 
-  defp maybe_load_soft_deleted_struct(repo, schema, id, opts) do
-    if Keyword.get(opts, :return_after_delete, true) do
+  defp maybe_load_soft_deleted_struct(repo, struct, schema, id, set, opts) do
+    if Keyword.get(opts, :reload_after_delete, Config.reload_after_delete(repo)) do
       repo.get!(schema, id, with_deleted: true)
     else
-      nil
+      struct
+      |> struct(Map.new(set))
+      |> unload_associations(schema)
+    end
+  end
+
+  defp unload_associations(struct, schema) do
+    schema.__schema__(:associations)
+    |> Enum.reduce(struct, fn field, struct ->
+      association = schema.__schema__(:association, field)
+
+      not_loaded = %Ecto.Association.NotLoaded{
+        __field__: field,
+        __owner__: schema,
+        __cardinality__: association.cardinality
+      }
+
+      struct(struct, %{field => not_loaded})
+    end)
+  end
+
+  defp soft_delete_set(schema, opts) do
+    case Keyword.get(opts, :_lazarus_soft_delete_set) do
+      {^schema, set} ->
+        set
+
+      _ ->
+        build_soft_delete_set(schema, opts)
+    end
+  end
+
+  defp build_soft_delete_set(schema, opts) do
+    reason = Keyword.get(opts, :reason)
+    deleted_at = deleted_at_value(schema)
+
+    if is_binary(reason) and schema_has_deletion_reason?(schema) do
+      [{deleted_at_field(), deleted_at}, {deletion_reason_field(), reason}]
+    else
+      [{deleted_at_field(), deleted_at}]
     end
   end
 

@@ -67,16 +67,22 @@ Use `Repo.soft_delete/2` when you want to keep the row and mark it deleted.
 
 ```elixir
 {:ok, deleted_post} = Repo.soft_delete(post, reason: "Deleted by user")
-{:ok, nil} = Repo.soft_delete(post, return_after_delete: false)
+{:ok, deleted_post} = Repo.soft_delete(post, reload_after_delete: true)
 ```
 
-Use `Repo.soft_delete!/2` when you want the same behavior but prefer a raising
-API.
+By default Lazarus returns an updated struct assembled in memory, with associations reset to `Ecto.Association.NotLoaded`. This avoids an additional database call and is faster, but may be less accurate than a fresh load. If you want a fresh read from the database instead, pass `reload_after_delete: true` or set it once in repo config:
+
+```elixir
+config :my_app, MyApp.Repo,
+  reload_after_delete: true
+```
+
+Use `Repo.soft_delete!/2` when you want the same behavior but prefer a raising API.
 
 ```elixir
 deleted_post = Repo.soft_delete!(post)
 deleted_post = Repo.soft_delete!(post, reason: "Moderator action")
-nil = Repo.soft_delete!(post, reason: "Moderator action", return_after_delete: false)
+deleted_post = Repo.soft_delete!(post, reason: "Moderator action", reload_after_delete: true)
 ```
 
 For the exact return values and option list, see `Lazarus.soft_delete/3`,
