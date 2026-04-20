@@ -1100,6 +1100,18 @@ defmodule Lazarus.RepoSoftDeleteTest do
       assert Repo.soft_delete(reloaded, cascade: true) == {:error, :not_found}
     end
 
+    test "soft_delete with cascade: true does not cascade from an already deleted parent" do
+      location = insert_location(%{deleted_at: now(), deletion_reason: "Already archived"})
+      author = insert_author(location)
+
+      assert Repo.soft_delete(location, cascade: true, reason: "Repeat archive") ==
+               {:error, :not_found}
+
+      assert Repo.get!(TestAuthor, author.id).id == author.id
+      assert Repo.get(TestAuthor, author.id, with_deleted: true).deleted_at == nil
+      assert Repo.get(TestAuthor, author.id, with_deleted: true).deletion_reason == nil
+    end
+
     test "soft_delete with cascade: true returns not_found when the row no longer exists" do
       location = insert_location()
       assert {:ok, _} = Repo.hard_delete(location)

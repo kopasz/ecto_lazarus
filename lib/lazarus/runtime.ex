@@ -159,14 +159,21 @@ defmodule Lazarus.Runtime do
       {0, nil}
     else
       visited = MapSet.put(visited, schema)
+      active_query = active_only_query(query)
       associations = get_cascade_associations(schema, skip)
 
       for association <- associations do
-        cascade_to_association(repo, query, association, opts, depth, visited)
+        cascade_to_association(repo, active_query, association, opts, depth, visited)
       end
 
-      soft_delete_all_without_cascade(repo, query, opts)
+      soft_delete_all_without_cascade(repo, active_query, opts)
     end
+  end
+
+  defp active_only_query(query) do
+    deleted_at_field = deleted_at_field()
+
+    where(query, [row], is_nil(field(row, ^deleted_at_field)))
   end
 
   defp get_cascade_associations(schema, skip) do
