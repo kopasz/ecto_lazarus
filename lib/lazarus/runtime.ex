@@ -27,6 +27,17 @@ defmodule Lazarus.Runtime do
   import Ecto.Query
   alias Lazarus.Config
 
+  @lazarus_option_keys [
+    :reason,
+    :cascade,
+    :reload_after_delete,
+    :skip_associations,
+    :cascade_depth,
+    :with_deleted,
+    :_visited,
+    :_lazarus_soft_delete_set
+  ]
+
   @doc """
   Soft-deletes a single Ecto schema struct or changeset by setting its
   deleted-at field.
@@ -60,6 +71,7 @@ defmodule Lazarus.Runtime do
     pk_field = pk_field!(schema)
     id = Map.fetch!(struct, pk_field)
     query = from(row in schema, where: field(row, ^pk_field) == ^id)
+    opts = put_struct_prefix(opts, struct)
     set = soft_delete_set(schema, opts)
     update_opts = Keyword.put(opts, :_lazarus_soft_delete_set, {schema, set})
 
@@ -140,7 +152,7 @@ defmodule Lazarus.Runtime do
 
     query
     |> where([row], is_nil(field(row, ^deleted_at_field)))
-    |> repo.update_all(set: set)
+    |> repo.update_all([set: set], repo_opts(opts))
   end
 
   defp soft_delete_all_with_cascade(repo, queryable, opts) do
@@ -216,7 +228,7 @@ defmodule Lazarus.Runtime do
       )
 
     if should_hard_delete_cascade?(owner_schema, association.field) do
-      repo.hard_delete_all(related_query)
+      repo.hard_delete_all(related_query, repo_opts(opts))
     else
       cascade_opts =
         opts
@@ -266,7 +278,7 @@ defmodule Lazarus.Runtime do
 
   defp maybe_load_soft_deleted_struct(repo, struct, schema, id, set, opts) do
     if Keyword.get(opts, :reload_after_delete, Config.reload_after_delete(repo)) do
-      repo.get!(schema, id, with_deleted: true)
+      repo.get!(schema, id, Keyword.put(repo_opts(opts), :with_deleted, true))
     else
       struct
       |> struct(Map.new(set))
@@ -298,6 +310,19 @@ defmodule Lazarus.Runtime do
         build_soft_delete_set(schema, opts)
     end
   end
+
+  defp put_struct_prefix(opts, %{__meta__: %{prefix: prefix}})
+       when not is_nil(prefix) do
+    if Keyword.has_key?(opts, :prefix) do
+      opts
+    else
+      Keyword.put(opts, :prefix, prefix)
+    end
+  end
+
+  defp put_struct_prefix(opts, _struct), do: opts
+
+  defp repo_opts(opts), do: Keyword.drop(opts, @lazarus_option_keys)
 
   defp build_soft_delete_set(schema, opts) do
     reason = Keyword.get(opts, :reason)

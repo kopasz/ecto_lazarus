@@ -23,19 +23,45 @@ defmodule Lazarus.RepoSoftDeleteTest do
 
   defp now, do: DateTime.utc_now()
 
-  defp insert_location(attrs \\ %{}) do
-    defaults = %{address: "Loc #{System.unique_integer([:positive])}", deleted_at: nil}
-    %TestLocation{} |> Ecto.Changeset.change(Map.merge(defaults, attrs)) |> Repo.insert!()
+  defp quoted_identifier(identifier) do
+    escaped = String.replace(identifier, "\"", "\"\"")
+    "\"#{escaped}\""
   end
 
-  defp insert_author(%TestLocation{} = location, attrs \\ %{}) do
+  defp create_tenant_prefix(tables) do
+    prefix = "tenant_#{System.unique_integer([:positive])}"
+    quoted_prefix = quoted_identifier(prefix)
+
+    Repo.query!("CREATE SCHEMA #{quoted_prefix}")
+
+    for table <- tables do
+      quoted_table = quoted_identifier(table)
+
+      Repo.query!(
+        "CREATE TABLE #{quoted_prefix}.#{quoted_table} " <>
+          "(LIKE #{quoted_identifier("public")}.#{quoted_table} INCLUDING ALL)"
+      )
+    end
+
+    prefix
+  end
+
+  defp insert_location(attrs \\ %{}, repo_opts \\ []) do
+    defaults = %{address: "Loc #{System.unique_integer([:positive])}", deleted_at: nil}
+
+    %TestLocation{}
+    |> Ecto.Changeset.change(Map.merge(defaults, attrs))
+    |> Repo.insert!(repo_opts)
+  end
+
+  defp insert_author(%TestLocation{} = location, attrs \\ %{}, repo_opts \\ []) do
     defaults = %{
       name: "Author #{System.unique_integer([:positive])}",
       test_location_id: location.id,
       deleted_at: nil
     }
 
-    %TestAuthor{} |> Ecto.Changeset.change(Map.merge(defaults, attrs)) |> Repo.insert!()
+    %TestAuthor{} |> Ecto.Changeset.change(Map.merge(defaults, attrs)) |> Repo.insert!(repo_opts)
   end
 
   defp insert_post(attrs \\ %{}) do
@@ -851,6 +877,25 @@ defmodule Lazarus.RepoSoftDeleteTest do
       assert Repo.get(TestAuthor, author.id, with_deleted: true).deleted_at != nil
     end
 
+    test "soft_delete_all passes repo prefix opts to update_all on the non-cascade path" do
+      prefix = create_tenant_prefix(~w(test_locations test_authors))
+      location = insert_location(%{address: "Tenant location"}, prefix: prefix)
+      author = insert_author(location, %{name: "Tenant author"}, prefix: prefix)
+
+      query = from(author in TestAuthor, where: author.id == ^author.id)
+
+      assert Repo.soft_delete_all(query,
+               cascade: false,
+               prefix: prefix,
+               reason: "Tenant cleanup"
+             ) == {1, nil}
+
+      assert Repo.get(TestAuthor, author.id, prefix: prefix) == nil
+
+      assert Repo.get(TestAuthor, author.id, prefix: prefix, with_deleted: true).deletion_reason ==
+               "Tenant cleanup"
+    end
+
     test "hard_delete_all remains available for unsupported raw source queries" do
       Repo.insert_all("bypass_only_records", [%{label: "one"}, %{label: "two"}])
 
@@ -972,6 +1017,88 @@ defmodule Lazarus.RepoSoftDeleteTest do
 
       assert Repo.get(TestLocation, location.id, with_deleted: true).deleted_at ==
                deleted.deleted_at
+    end
+
+    test "soft_delete uses the loaded struct prefix on the non-cascade path" do
+      prefix = create_tenant_prefix(~w(test_locations))
+      inserted = insert_location(%{address: "Tenant struct"}, prefix: prefix)
+      location = Repo.get!(TestLocation, inserted.id, prefix: prefix)
+
+      assert location.__meta__.prefix == prefix
+
+      assert {:ok, deleted} =
+               Repo.soft_delete(location,
+                 cascade: false,
+                 reason: "Tenant struct cleanup"
+               )
+
+      assert deleted.deleted_at != nil
+      assert Repo.get(TestLocation, location.id, prefix: prefix) == nil
+
+      assert Repo.get(TestLocation, location.id, prefix: prefix, with_deleted: true).deletion_reason ==
+               "Tenant struct cleanup"
+    end
+
+    test "soft_delete honors explicit prefix over loaded struct prefix" do
+      loaded_prefix = create_tenant_prefix(~w(test_locations))
+      explicit_prefix = create_tenant_prefix(~w(test_locations))
+      loaded_location = insert_location(%{address: "Loaded tenant"}, prefix: loaded_prefix)
+      timestamp = DateTime.utc_now()
+
+      assert {1, nil} =
+               Repo.insert_all(
+                 TestLocation,
+                 [
+                   %{
+                     id: loaded_location.id,
+                     address: "Explicit tenant",
+                     deleted_at: nil,
+                     inserted_at: timestamp,
+                     updated_at: timestamp
+                   }
+                 ],
+                 prefix: explicit_prefix
+               )
+
+      location = Repo.get!(TestLocation, loaded_location.id, prefix: loaded_prefix)
+
+      assert location.__meta__.prefix == loaded_prefix
+
+      assert {:ok, _deleted} =
+               Repo.soft_delete(location,
+                 cascade: false,
+                 prefix: explicit_prefix,
+                 reason: "Explicit prefix cleanup"
+               )
+
+      assert Repo.get!(TestLocation, location.id, prefix: loaded_prefix).deleted_at == nil
+      assert Repo.get(TestLocation, location.id, prefix: explicit_prefix) == nil
+
+      assert Repo.get(TestLocation, location.id, prefix: explicit_prefix, with_deleted: true).deletion_reason ==
+               "Explicit prefix cleanup"
+    end
+
+    test "soft_delete reloads from the same prefix when reload_after_delete is true" do
+      prefix = create_tenant_prefix(~w(test_locations))
+      inserted = insert_location(%{address: "Original tenant address"}, prefix: prefix)
+
+      Repo.update_all(
+        from(test_location in TestLocation, where: test_location.id == ^inserted.id),
+        [set: [address: "Updated tenant address"]],
+        prefix: prefix
+      )
+
+      location = Repo.get!(TestLocation, inserted.id, prefix: prefix)
+
+      assert {:ok, deleted} =
+               Repo.soft_delete(location,
+                 cascade: false,
+                 reload_after_delete: true
+               )
+
+      assert deleted.address == "Updated tenant address"
+      assert deleted.__meta__.prefix == prefix
+      assert deleted.deleted_at != nil
     end
 
     test "soft_delete respects repo config and explicit reload_after_delete overrides" do
@@ -1373,6 +1500,39 @@ defmodule Lazarus.RepoSoftDeleteTest do
       assert Repo.get(TestAccount, account.id, with_deleted: true).deleted_at != nil
       assert Repo.get(TestToken, token1.id) == nil
       assert Repo.get(TestToken, token2.id) == nil
+    end
+
+    test "soft-delete cascades pass repo prefix opts to hard_delete_all" do
+      prefix = create_tenant_prefix(~w(test_accounts test_tokens))
+
+      account =
+        %TestAccount{}
+        |> Ecto.Changeset.change(%{
+          email: "tenant-#{System.unique_integer([:positive])}@example.com",
+          name: "Tenant User"
+        })
+        |> Repo.insert!(prefix: prefix)
+
+      token =
+        %TestToken{}
+        |> Ecto.Changeset.change(%{
+          token: "tenant_token_#{System.unique_integer([:positive])}",
+          expires_at: DateTime.add(DateTime.utc_now(), 3600, :second),
+          test_account_id: account.id
+        })
+        |> Repo.insert!(prefix: prefix)
+
+      assert Repo.soft_delete_all(
+               from(account in TestAccount, where: account.id == ^account.id),
+               prefix: prefix
+             ) == {1, nil}
+
+      assert Repo.get(TestAccount, account.id, prefix: prefix) == nil
+
+      assert Repo.get(TestAccount, account.id, prefix: prefix, with_deleted: true).deleted_at !=
+               nil
+
+      assert Repo.get(TestToken, token.id, prefix: prefix) == nil
     end
 
     test "cascade raises when a child association lacks deleted_at and is not hard-delete-configured" do
