@@ -127,6 +127,21 @@ defmodule Lazarus.TestSchemas.TestToken do
   end
 end
 
+defmodule Lazarus.TestSchemas.TestTreeNode do
+  @moduledoc false
+  use Lazarus.TestSchema
+
+  schema "test_tree_nodes" do
+    field(:name, :string)
+
+    belongs_to(:parent, __MODULE__)
+    has_many(:children, __MODULE__, foreign_key: :parent_id, on_delete: :delete_all)
+
+    soft_deletes()
+    timestamps()
+  end
+end
+
 defmodule Lazarus.TestSchemas.TestParent do
   @moduledoc false
   use Lazarus.TestSchema

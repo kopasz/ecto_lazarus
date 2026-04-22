@@ -233,10 +233,27 @@ defmodule Lazarus.Runtime do
       cascade_opts =
         opts
         |> Keyword.put(:cascade_depth, depth - 1)
-        |> Keyword.put(:_visited, visited)
+        |> Keyword.put(:_visited, cascade_visited(visited, owner_schema, related_schema))
 
-      soft_delete_all_with_cascade(repo, related_query, cascade_opts)
+      if self_referential_association?(owner_schema, related_schema) and
+           not active_rows_exist?(repo, related_query, opts) do
+        {0, nil}
+      else
+        soft_delete_all_with_cascade(repo, related_query, cascade_opts)
+      end
     end
+  end
+
+  defp cascade_visited(visited, schema, schema), do: MapSet.delete(visited, schema)
+  defp cascade_visited(visited, _owner_schema, _related_schema), do: visited
+
+  defp self_referential_association?(schema, schema), do: true
+  defp self_referential_association?(_owner_schema, _related_schema), do: false
+
+  defp active_rows_exist?(repo, query, opts) do
+    query
+    |> active_only_query()
+    |> repo.exists?(repo_opts(opts))
   end
 
   defp pk_field!(schema) when is_atom(schema) and not is_nil(schema) do

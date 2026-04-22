@@ -18,7 +18,8 @@ defmodule Lazarus.RepoSoftDeleteTest do
     TestParent,
     TestPost,
     TestRating,
-    TestToken
+    TestToken,
+    TestTreeNode
   }
 
   defp now, do: DateTime.utc_now()
@@ -92,6 +93,15 @@ defmodule Lazarus.RepoSoftDeleteTest do
     }
 
     %TestRating{} |> Ecto.Changeset.change(Map.merge(defaults, attrs)) |> Repo.insert!()
+  end
+
+  defp insert_tree_node(attrs) do
+    defaults = %{
+      name: "Node #{System.unique_integer([:positive])}",
+      deleted_at: nil
+    }
+
+    %TestTreeNode{} |> Ecto.Changeset.change(Map.merge(defaults, attrs)) |> Repo.insert!()
   end
 
   defp normalize_bulk_return(nil), do: nil
@@ -1363,6 +1373,32 @@ defmodule Lazarus.RepoSoftDeleteTest do
       assert Enum.all?(deleted_authors, &(&1.deleted_at != nil))
     end
 
+    test "soft_delete_all with cascade: true cascades through self-referential children" do
+      root = insert_tree_node(%{name: "Root"})
+      child = insert_tree_node(%{name: "Child", parent_id: root.id})
+      grandchild = insert_tree_node(%{name: "Grandchild", parent_id: child.id})
+      unrelated = insert_tree_node(%{name: "Unrelated"})
+
+      assert Repo.soft_delete_all(
+               from(node in TestTreeNode, where: node.id == ^root.id),
+               cascade: true,
+               reason: "Tree archived"
+             ) == {1, nil}
+
+      assert Repo.get(TestTreeNode, root.id) == nil
+      assert Repo.get(TestTreeNode, child.id) == nil
+      assert Repo.get(TestTreeNode, grandchild.id) == nil
+      assert Repo.get!(TestTreeNode, unrelated.id).deleted_at == nil
+
+      deleted_nodes =
+        Enum.map([root, child, grandchild], fn node ->
+          Repo.get!(TestTreeNode, node.id, with_deleted: true)
+        end)
+
+      assert Enum.all?(deleted_nodes, &(&1.deleted_at != nil))
+      assert Enum.all?(deleted_nodes, &(&1.deletion_reason == "Tree archived"))
+    end
+
     test "cascade can be disabled, skipped, and given a reason" do
       location1 = insert_location()
       author1 = insert_author(location1)
@@ -1404,6 +1440,28 @@ defmodule Lazarus.RepoSoftDeleteTest do
       _author2 = insert_author(location2)
       deleted_location2 = Repo.soft_delete!(location2, cascade: true)
       assert deleted_location2.deleted_at != nil
+    end
+
+    test "single-struct soft_delete cascades through self-referential children" do
+      root = insert_tree_node(%{name: "Single root"})
+      child = insert_tree_node(%{name: "Single child", parent_id: root.id})
+      grandchild = insert_tree_node(%{name: "Single grandchild", parent_id: child.id})
+
+      assert {:ok, deleted_root} =
+               Repo.soft_delete(root, cascade: true, reason: "Single tree archived")
+
+      assert deleted_root.deleted_at != nil
+      assert deleted_root.deletion_reason == "Single tree archived"
+      assert Repo.get(TestTreeNode, child.id) == nil
+      assert Repo.get(TestTreeNode, grandchild.id) == nil
+
+      deleted_nodes =
+        Enum.map([child, grandchild], fn node ->
+          Repo.get!(TestTreeNode, node.id, with_deleted: true)
+        end)
+
+      assert Enum.all?(deleted_nodes, &(&1.deleted_at != nil))
+      assert Enum.all?(deleted_nodes, &(&1.deletion_reason == "Single tree archived"))
     end
 
     test "single-struct soft_delete with preloaded associations returns those associations as NotLoaded" do

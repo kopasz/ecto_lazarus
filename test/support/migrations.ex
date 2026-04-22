@@ -54,6 +54,13 @@ defmodule Lazarus.TestRepo.Migrations.CreateSoftDeleteTables do
       timestamps(type: :utc_datetime_usec)
     end
 
+    create table(:test_tree_nodes) do
+      add(:name, :string)
+      add(:parent_id, references(:test_tree_nodes, on_delete: :delete_all))
+      soft_deletes()
+      timestamps(type: :utc_datetime_usec)
+    end
+
     create table(:test_parents) do
       add(:name, :string)
       soft_deletes()
