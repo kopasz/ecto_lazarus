@@ -111,13 +111,17 @@ See [Fetch and Delete APIs](guides/fetch-and-delete-apis.md) and [Query Support]
 
 When you soft-delete record(s), you can cascade soft-delete relationships.
 
-Cascade delete will happen only if **all** conditions are met:
+Cascading runs when the delete call uses `cascade: true` (the default).
+Associations then follow their schema metadata recursively:
 
-1. The association sets `on_delete: :delete_all`
-2. The related schema has a `deleted_at` field (see [schema setup](guides/schema-setup.md))
-3. The delete runs with `cascade: true` (the default)
+- `on_delete: :delete_all` soft-deletes the child branch
+- `on_delete: :nilify_all` is a noop for soft deletes because the parent row still exists
+- `on_delete: :nothing` is a noop
 
-If the conditions are not met, the association will not be touched.
+If a child branch is soft-deleted, the related schema needs a `deleted_at`
+field (see [schema setup](guides/schema-setup.md)). Branches listed in
+`@hard_delete_on_cascade` are physically deleted instead, and their descendants
+follow hard-delete cascade rules.
 
 ### Example
 
@@ -151,4 +155,3 @@ Lazarus intercepts that flow:
 That means delete-triggering `on_replace` flows stay data-preserving whenever the child schema is soft-delete-aware, but keep the default hard-delete behaviour when they are not.
 
 See more info: [Assoc Replace](guides/assoc-replace.md)
-

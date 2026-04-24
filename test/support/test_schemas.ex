@@ -142,6 +142,134 @@ defmodule Lazarus.TestSchemas.TestTreeNode do
   end
 end
 
+defmodule Lazarus.TestSchemas.TestCascadeParent do
+  @moduledoc false
+  use Lazarus.TestSchema
+
+  @hard_delete_on_cascade [:hard_children]
+
+  schema "test_cascade_parents" do
+    field(:name, :string)
+
+    has_many(:nilify_children, Lazarus.TestSchemas.TestCascadeNilifyChild,
+      foreign_key: :parent_id,
+      on_delete: :nilify_all
+    )
+
+    has_many(:hard_children, Lazarus.TestSchemas.TestCascadeHardChild,
+      foreign_key: :parent_id,
+      on_delete: :delete_all
+    )
+
+    soft_deletes()
+    timestamps()
+  end
+end
+
+defmodule Lazarus.TestSchemas.TestCascadeNilifyChild do
+  @moduledoc false
+  use Lazarus.TestSchema
+
+  schema "test_cascade_nilify_children" do
+    field(:name, :string)
+
+    belongs_to(:parent, Lazarus.TestSchemas.TestCascadeParent)
+
+    soft_deletes()
+    timestamps()
+  end
+end
+
+defmodule Lazarus.TestSchemas.TestCascadeHardChild do
+  @moduledoc false
+  use Lazarus.TestSchema
+
+  schema "test_cascade_hard_children" do
+    field(:name, :string)
+
+    belongs_to(:parent, Lazarus.TestSchemas.TestCascadeParent)
+
+    has_many(:nilify_grandchildren, Lazarus.TestSchemas.TestCascadeNilifyGrandchild,
+      foreign_key: :hard_child_id,
+      on_delete: :nilify_all
+    )
+
+    has_many(:delete_grandchildren, Lazarus.TestSchemas.TestCascadeDeleteGrandchild,
+      foreign_key: :hard_child_id,
+      on_delete: :delete_all
+    )
+
+    soft_deletes()
+    timestamps()
+  end
+end
+
+defmodule Lazarus.TestSchemas.TestCascadeNilifyGrandchild do
+  @moduledoc false
+  use Lazarus.TestSchema
+
+  schema "test_cascade_nilify_grandchildren" do
+    field(:name, :string)
+
+    belongs_to(:hard_child, Lazarus.TestSchemas.TestCascadeHardChild)
+
+    soft_deletes()
+    timestamps()
+  end
+end
+
+defmodule Lazarus.TestSchemas.TestCascadeDeleteGrandchild do
+  @moduledoc false
+  use Lazarus.TestSchema
+
+  schema "test_cascade_delete_grandchildren" do
+    field(:name, :string)
+
+    belongs_to(:hard_child, Lazarus.TestSchemas.TestCascadeHardChild)
+
+    soft_deletes()
+    timestamps()
+  end
+end
+
+defmodule Lazarus.TestSchemas.TestCycleA do
+  @moduledoc false
+  use Lazarus.TestSchema
+
+  schema "test_cycle_as" do
+    field(:name, :string)
+
+    belongs_to(:cycle_b, Lazarus.TestSchemas.TestCycleB)
+
+    has_many(:cycle_bs, Lazarus.TestSchemas.TestCycleB,
+      foreign_key: :cycle_a_id,
+      on_delete: :delete_all
+    )
+
+    soft_deletes()
+    timestamps()
+  end
+end
+
+defmodule Lazarus.TestSchemas.TestCycleB do
+  @moduledoc false
+  use Lazarus.TestSchema
+
+  schema "test_cycle_bs" do
+    field(:name, :string)
+
+    belongs_to(:cycle_a, Lazarus.TestSchemas.TestCycleA)
+
+    has_many(:cycle_as, Lazarus.TestSchemas.TestCycleA,
+      foreign_key: :cycle_b_id,
+      on_delete: :delete_all
+    )
+
+    soft_deletes()
+    timestamps()
+  end
+end
+
 defmodule Lazarus.TestSchemas.TestParent do
   @moduledoc false
   use Lazarus.TestSchema

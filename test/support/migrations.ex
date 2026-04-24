@@ -61,6 +61,54 @@ defmodule Lazarus.TestRepo.Migrations.CreateSoftDeleteTables do
       timestamps(type: :utc_datetime_usec)
     end
 
+    create table(:test_cascade_parents) do
+      add(:name, :string)
+      soft_deletes()
+      timestamps(type: :utc_datetime_usec)
+    end
+
+    create table(:test_cascade_nilify_children) do
+      add(:name, :string)
+      add(:parent_id, references(:test_cascade_parents, on_delete: :nothing))
+      soft_deletes()
+      timestamps(type: :utc_datetime_usec)
+    end
+
+    create table(:test_cascade_hard_children) do
+      add(:name, :string)
+      add(:parent_id, references(:test_cascade_parents, on_delete: :nothing))
+      soft_deletes()
+      timestamps(type: :utc_datetime_usec)
+    end
+
+    create table(:test_cascade_nilify_grandchildren) do
+      add(:name, :string)
+      add(:hard_child_id, references(:test_cascade_hard_children, on_delete: :nothing))
+      soft_deletes()
+      timestamps(type: :utc_datetime_usec)
+    end
+
+    create table(:test_cascade_delete_grandchildren) do
+      add(:name, :string)
+      add(:hard_child_id, references(:test_cascade_hard_children, on_delete: :nothing))
+      soft_deletes()
+      timestamps(type: :utc_datetime_usec)
+    end
+
+    create table(:test_cycle_as) do
+      add(:name, :string)
+      add(:cycle_b_id, :integer)
+      soft_deletes()
+      timestamps(type: :utc_datetime_usec)
+    end
+
+    create table(:test_cycle_bs) do
+      add(:name, :string)
+      add(:cycle_a_id, :integer)
+      soft_deletes()
+      timestamps(type: :utc_datetime_usec)
+    end
+
     create table(:test_parents) do
       add(:name, :string)
       soft_deletes()

@@ -160,26 +160,8 @@ defmodule Lazarus.Runtime do
     schema = ensure_schema_aware_root_source!(query, "soft_delete_all/3")
 
     depth = Keyword.get(opts, :cascade_depth, 10)
-    visited = Keyword.get(opts, :_visited, MapSet.new())
-    skip = Keyword.get(opts, :skip_associations, [])
 
-    if depth <= 0 do
-      raise RuntimeError, "cascade depth limit reached (possible circular reference)"
-    end
-
-    if MapSet.member?(visited, schema) do
-      {0, nil}
-    else
-      visited = MapSet.put(visited, schema)
-      active_query = active_only_query(query)
-      associations = get_cascade_associations(schema, skip)
-
-      for association <- associations do
-        cascade_to_association(repo, active_query, association, opts, depth, visited)
-      end
-
-      soft_delete_all_without_cascade(repo, active_query, opts)
-    end
+    cascade_records(repo, query, schema, :soft, opts, depth, [schema])
   end
 
   defp active_only_query(query) do
@@ -188,19 +170,21 @@ defmodule Lazarus.Runtime do
     where(query, [row], is_nil(field(row, ^deleted_at_field)))
   end
 
-  defp get_cascade_associations(schema, skip) do
+  defp get_cascade_associations(schema, opts) do
+    skip = Keyword.get(opts, :skip_associations, [])
+
     schema.__schema__(:associations)
     |> Enum.map(&schema.__schema__(:association, &1))
     |> Enum.filter(fn association ->
       association.relationship in [:child, :one] and
         association.field not in skip and
-        should_cascade?(association)
+        cascade_on_delete?(association)
     end)
   end
 
-  defp should_cascade?(association) do
+  defp cascade_on_delete?(association) do
     case Map.get(association, :on_delete) do
-      :delete_all -> true
+      action when action in [:delete_all, :nilify_all] -> true
       _ -> false
     end
   end
@@ -213,47 +197,147 @@ defmodule Lazarus.Runtime do
     end
   end
 
-  defp cascade_to_association(repo, parent_query, association, opts, depth, visited) do
-    owner_schema = root_schema(parent_query)
+  defp cascade_records(repo, query, schema, mode, opts, depth, path)
+       when mode in [:soft, :hard] do
+    current_query = current_query(query, schema, mode)
+
+    if repo.exists?(current_query, repo_opts(opts)) do
+      if depth <= 0 do
+        raise RuntimeError, "cascade depth limit reached (possible circular reference)"
+      end
+
+      schema
+      |> get_cascade_associations(opts)
+      |> Enum.each(fn association ->
+        cascade_association(repo, current_query, schema, association, mode, opts, depth, path)
+      end)
+    end
+
+    apply_cascade_action(repo, current_query, schema, mode, opts)
+  end
+
+  defp current_query(query, schema, :soft) do
+    validate_soft_delete_schema!(schema)
+    active_only_query(query)
+  end
+
+  defp current_query(query, _schema, :hard), do: query
+
+  defp cascade_association(
+         repo,
+         parent_query,
+         parent_schema,
+         association,
+         mode,
+         opts,
+         depth,
+         path
+       ) do
+    case association_cascade_action(parent_schema, association, mode) do
+      :noop ->
+        :ok
+
+      :nilify ->
+        nilify_association(repo, parent_query, association, opts)
+
+      {:delete, next_mode} ->
+        related_schema = association.related
+        next_path = next_cascade_path!(path, parent_schema, related_schema)
+
+        cascade_records(
+          repo,
+          association_query(parent_query, association),
+          related_schema,
+          next_mode,
+          opts,
+          depth - 1,
+          next_path
+        )
+    end
+  end
+
+  defp association_cascade_action(parent_schema, association, :soft) do
+    case Map.get(association, :on_delete) do
+      :delete_all ->
+        if should_hard_delete_cascade?(parent_schema, association.field) do
+          {:delete, :hard}
+        else
+          {:delete, :soft}
+        end
+
+      _other ->
+        :noop
+    end
+  end
+
+  defp association_cascade_action(_parent_schema, association, :hard) do
+    case Map.get(association, :on_delete) do
+      :delete_all -> {:delete, :hard}
+      :nilify_all -> :nilify
+      _other -> :noop
+    end
+  end
+
+  defp nilify_association(repo, parent_query, association, opts) do
+    related_key = association.related_key
+
+    association_query(parent_query, association)
+    |> repo.update_all([set: [{related_key, nil}]], repo_opts(opts))
+  end
+
+  defp association_query(parent_query, association) do
     related_schema = association.related
     parent_key = association.owner_key
     foreign_key = association.related_key
 
-    related_query =
-      from(row in related_schema,
-        where:
-          field(row, ^foreign_key) in subquery(
-            from(parent in parent_query, select: field(parent, ^parent_key))
-          )
-      )
+    from(row in related_schema,
+      where:
+        field(row, ^foreign_key) in subquery(
+          from(parent in parent_query, select: field(parent, ^parent_key))
+        )
+    )
+  end
 
-    if should_hard_delete_cascade?(owner_schema, association.field) do
-      repo.hard_delete_all(related_query, repo_opts(opts))
-    else
-      cascade_opts =
-        opts
-        |> Keyword.put(:cascade_depth, depth - 1)
-        |> Keyword.put(:_visited, cascade_visited(visited, owner_schema, related_schema))
+  defp next_cascade_path!(path, parent_schema, related_schema) do
+    cond do
+      related_schema == parent_schema ->
+        path
 
-      if self_referential_association?(owner_schema, related_schema) and
-           not active_rows_exist?(repo, related_query, opts) do
-        {0, nil}
-      else
-        soft_delete_all_with_cascade(repo, related_query, cascade_opts)
-      end
+      related_schema in path ->
+        cycle =
+          (path ++ [related_schema])
+          |> Enum.map_join(" -> ", &inspect/1)
+
+        raise RuntimeError, "cascade cycle detected: #{cycle}"
+
+      true ->
+        path ++ [related_schema]
     end
   end
 
-  defp cascade_visited(visited, schema, schema), do: MapSet.delete(visited, schema)
-  defp cascade_visited(visited, _owner_schema, _related_schema), do: visited
+  defp apply_cascade_action(repo, query, _schema, :soft, opts) do
+    soft_delete_all_without_cascade(repo, query, opts)
+  end
 
-  defp self_referential_association?(schema, schema), do: true
-  defp self_referential_association?(_owner_schema, _related_schema), do: false
+  defp apply_cascade_action(repo, query, _schema, :hard, opts) do
+    repo.hard_delete_all(query, repo_opts(opts))
+  end
 
-  defp active_rows_exist?(repo, query, opts) do
-    query
-    |> active_only_query()
-    |> repo.exists?(repo_opts(opts))
+  defp validate_soft_delete_schema!(schema) do
+    deleted_at_field = deleted_at_field()
+
+    unless function_exported?(schema, :__schema__, 2) do
+      raise ArgumentError, "expected schema module with __schema__/2, got: #{inspect(schema)}"
+    end
+
+    case schema.__schema__(:type, deleted_at_field) do
+      nil ->
+        raise ArgumentError,
+              "schema #{inspect(schema)} does not define #{inspect(deleted_at_field)}"
+
+      deleted_at_type ->
+        Config.validate_deleted_at_type!(deleted_at_type)
+    end
   end
 
   defp pk_field!(schema) when is_atom(schema) and not is_nil(schema) do
@@ -289,8 +373,6 @@ defmodule Lazarus.Runtime do
             "got query root #{inspect(query.from.source)}"
   end
 
-  defp root_schema(%Ecto.Query{from: %{source: {_, schema}}}) when is_atom(schema), do: schema
-
   defp schema_has_deletion_reason?(schema), do: schema_has_field?(schema, deletion_reason_field())
 
   defp maybe_load_soft_deleted_struct(repo, struct, schema, id, set, opts) do
@@ -324,7 +406,15 @@ defmodule Lazarus.Runtime do
         set
 
       _ ->
-        build_soft_delete_set(schema, opts)
+        # Build soft delete set
+        reason = Keyword.get(opts, :reason)
+        deleted_at = deleted_at_value(schema)
+
+        if is_binary(reason) and schema_has_deletion_reason?(schema) do
+          [{deleted_at_field(), deleted_at}, {deletion_reason_field(), reason}]
+        else
+          [{deleted_at_field(), deleted_at}]
+        end
     end
   end
 
@@ -340,17 +430,6 @@ defmodule Lazarus.Runtime do
   defp put_struct_prefix(opts, _struct), do: opts
 
   defp repo_opts(opts), do: Keyword.drop(opts, @lazarus_option_keys)
-
-  defp build_soft_delete_set(schema, opts) do
-    reason = Keyword.get(opts, :reason)
-    deleted_at = deleted_at_value(schema)
-
-    if is_binary(reason) and schema_has_deletion_reason?(schema) do
-      [{deleted_at_field(), deleted_at}, {deletion_reason_field(), reason}]
-    else
-      [{deleted_at_field(), deleted_at}]
-    end
-  end
 
   defp schema_has_field?(schema, field) when is_atom(schema) do
     function_exported?(schema, :__schema__, 1) and field in schema.__schema__(:fields)

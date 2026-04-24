@@ -12,8 +12,15 @@ defmodule Lazarus.RepoSoftDeleteTest do
     TestAccount,
     TestAccountNoHardDelete,
     TestAuthor,
+    TestCascadeDeleteGrandchild,
+    TestCascadeHardChild,
+    TestCascadeNilifyChild,
+    TestCascadeNilifyGrandchild,
+    TestCascadeParent,
     TestChild,
     TestComment,
+    TestCycleA,
+    TestCycleB,
     TestLocation,
     TestParent,
     TestPost,
@@ -102,6 +109,60 @@ defmodule Lazarus.RepoSoftDeleteTest do
     }
 
     %TestTreeNode{} |> Ecto.Changeset.change(Map.merge(defaults, attrs)) |> Repo.insert!()
+  end
+
+  defp insert_cascade_parent(attrs \\ %{}) do
+    defaults = %{name: "Cascade Parent #{System.unique_integer([:positive])}", deleted_at: nil}
+
+    %TestCascadeParent{} |> Ecto.Changeset.change(Map.merge(defaults, attrs)) |> Repo.insert!()
+  end
+
+  defp insert_cascade_nilify_child(%TestCascadeParent{} = parent, attrs \\ %{}) do
+    defaults = %{
+      name: "Cascade Nilify Child #{System.unique_integer([:positive])}",
+      parent_id: parent.id,
+      deleted_at: nil
+    }
+
+    %TestCascadeNilifyChild{}
+    |> Ecto.Changeset.change(Map.merge(defaults, attrs))
+    |> Repo.insert!()
+  end
+
+  defp insert_cascade_hard_child(%TestCascadeParent{} = parent, attrs \\ %{}) do
+    defaults = %{
+      name: "Cascade Hard Child #{System.unique_integer([:positive])}",
+      parent_id: parent.id,
+      deleted_at: nil
+    }
+
+    %TestCascadeHardChild{}
+    |> Ecto.Changeset.change(Map.merge(defaults, attrs))
+    |> Repo.insert!()
+  end
+
+  defp insert_cascade_nilify_grandchild(%TestCascadeHardChild{} = child, attrs \\ %{}) do
+    defaults = %{
+      name: "Cascade Nilify Grandchild #{System.unique_integer([:positive])}",
+      hard_child_id: child.id,
+      deleted_at: nil
+    }
+
+    %TestCascadeNilifyGrandchild{}
+    |> Ecto.Changeset.change(Map.merge(defaults, attrs))
+    |> Repo.insert!()
+  end
+
+  defp insert_cascade_delete_grandchild(%TestCascadeHardChild{} = child, attrs \\ %{}) do
+    defaults = %{
+      name: "Cascade Delete Grandchild #{System.unique_integer([:positive])}",
+      hard_child_id: child.id,
+      deleted_at: nil
+    }
+
+    %TestCascadeDeleteGrandchild{}
+    |> Ecto.Changeset.change(Map.merge(defaults, attrs))
+    |> Repo.insert!()
   end
 
   defp normalize_bulk_return(nil), do: nil
@@ -1399,6 +1460,20 @@ defmodule Lazarus.RepoSoftDeleteTest do
       assert Enum.all?(deleted_nodes, &(&1.deletion_reason == "Tree archived"))
     end
 
+    test "self-referential cascade stops cleanly when an exhausted-depth leaf has no rows" do
+      root = insert_tree_node(%{name: "Depth root"})
+      child = insert_tree_node(%{name: "Depth child", parent_id: root.id})
+
+      assert Repo.soft_delete_all(
+               from(node in TestTreeNode, where: node.id == ^root.id),
+               cascade: true,
+               cascade_depth: 2
+             ) == {1, nil}
+
+      assert Repo.get(TestTreeNode, root.id) == nil
+      assert Repo.get(TestTreeNode, child.id) == nil
+    end
+
     test "cascade can be disabled, skipped, and given a reason" do
       location1 = insert_location()
       author1 = insert_author(location1)
@@ -1509,6 +1584,24 @@ defmodule Lazarus.RepoSoftDeleteTest do
       assert Repo.get(TestChild, hard_child.id, with_deleted: true).deleted_at == nil
     end
 
+    test "soft-delete cascade treats on_delete: :nilify_all as a noop" do
+      parent = insert_cascade_parent()
+      parent_id = parent.id
+      nilify_child = insert_cascade_nilify_child(parent)
+
+      assert {:ok,
+              %TestCascadeParent{
+                id: ^parent_id,
+                deleted_at: %DateTime{},
+                deletion_reason: "Parent archived"
+              }} = Repo.soft_delete(parent, cascade: true, reason: "Parent archived")
+
+      reloaded_child = Repo.get!(TestCascadeNilifyChild, nilify_child.id)
+
+      assert reloaded_child.parent_id == parent.id
+      assert reloaded_child.deleted_at == nil
+    end
+
     test "cascade raises on non-schema-backed queries and on depth exhaustion" do
       assert_raise ArgumentError, ~r/soft_delete_all\/3 requires a schema-aware source/, fn ->
         Repo.soft_delete_all(from(row in "test_locations"), cascade: true)
@@ -1523,6 +1616,59 @@ defmodule Lazarus.RepoSoftDeleteTest do
           cascade_depth: 0
         )
       end
+    end
+
+    test "self-referential cascade depth protects pathological self cycles" do
+      node = insert_tree_node(%{name: "Self cycle"})
+
+      Repo.update_all(
+        from(test_tree_node in TestTreeNode, where: test_tree_node.id == ^node.id),
+        set: [parent_id: node.id]
+      )
+
+      assert_raise RuntimeError, ~r/cascade depth limit reached/, fn ->
+        Repo.soft_delete_all(
+          from(test_tree_node in TestTreeNode, where: test_tree_node.id == ^node.id),
+          cascade: true,
+          cascade_depth: 5
+        )
+      end
+
+      assert Repo.get!(TestTreeNode, node.id).deleted_at == nil
+    end
+
+    test "cascade raises on non-self schema cycles instead of silently skipping" do
+      cycle_a =
+        %TestCycleA{}
+        |> Ecto.Changeset.change(%{name: "Cycle A", deleted_at: nil})
+        |> Repo.insert!()
+
+      cycle_b =
+        %TestCycleB{}
+        |> Ecto.Changeset.change(%{
+          name: "Cycle B",
+          cycle_a_id: cycle_a.id,
+          deleted_at: nil
+        })
+        |> Repo.insert!()
+
+      # cycle_b has a reference to cycle_a, and cycle_a has a reference to cycle_b
+      Repo.update_all(
+        from(test_cycle_a in TestCycleA, where: test_cycle_a.id == ^cycle_a.id),
+        set: [cycle_b_id: cycle_b.id]
+      )
+
+      # A -> B -> A -> B -> A
+      assert_raise RuntimeError, ~r/cascade cycle detected/, fn ->
+        Repo.soft_delete_all(
+          from(test_cycle_a in TestCycleA, where: test_cycle_a.id == ^cycle_a.id),
+          cascade: true,
+          cascade_depth: 5
+        )
+      end
+
+      assert Repo.get!(TestCycleA, cycle_a.id).deleted_at == nil
+      assert Repo.get!(TestCycleB, cycle_b.id).deleted_at == nil
     end
   end
 
@@ -1558,6 +1704,35 @@ defmodule Lazarus.RepoSoftDeleteTest do
       assert Repo.get(TestAccount, account.id, with_deleted: true).deleted_at != nil
       assert Repo.get(TestToken, token1.id) == nil
       assert Repo.get(TestToken, token2.id) == nil
+    end
+
+    test "@hard_delete_on_cascade switches a delete_all branch into recursive hard mode" do
+      parent = insert_cascade_parent()
+      parent_id = parent.id
+      nilify_child = insert_cascade_nilify_child(parent)
+      hard_child = insert_cascade_hard_child(parent)
+      nilify_grandchild = insert_cascade_nilify_grandchild(hard_child)
+      delete_grandchild = insert_cascade_delete_grandchild(hard_child)
+
+      assert {:ok,
+              %TestCascadeParent{
+                id: ^parent_id,
+                deleted_at: %DateTime{},
+                deletion_reason: "Archive parent"
+              }} = Repo.soft_delete(parent, cascade: true, reason: "Archive parent")
+
+      assert Repo.get(TestCascadeHardChild, hard_child.id, with_deleted: true) == nil
+
+      assert Repo.get(TestCascadeDeleteGrandchild, delete_grandchild.id, with_deleted: true) ==
+               nil
+
+      reloaded_nilify_child = Repo.get!(TestCascadeNilifyChild, nilify_child.id)
+      reloaded_nilify_grandchild = Repo.get!(TestCascadeNilifyGrandchild, nilify_grandchild.id)
+
+      assert reloaded_nilify_child.parent_id == parent.id
+      assert reloaded_nilify_child.deleted_at == nil
+      assert reloaded_nilify_grandchild.hard_child_id == nil
+      assert reloaded_nilify_grandchild.deleted_at == nil
     end
 
     test "soft-delete cascades pass repo prefix opts to hard_delete_all" do

@@ -2,14 +2,25 @@
 
 When you soft-delete record(s), you can cascade soft-delete relationships.
 
-Soft-delete cascade will only happen if:
-1. Delete runs with `cascade: true` (the default)
-2. Association sets `on_delete: :delete_all`
-3. Related schema has a `deleted_at` field (see [Schema Setup](schema-setup.md) guide)
+Lazarus cascades only when the delete runs with `cascade: true` (the default).
+With `cascade: false`, Lazarus only soft-deletes the records matched by the
+delete call.
 
-If related schema is being soft-deleted, sets `on_delete: :delete_all`, but does not include `deleted_at`, the operation will raise `ArgumentError`. It will NOT silently fail, skip, or hard delete.
+When cascading is enabled, Lazarus follows schema association metadata
+recursively:
 
-Related schema does not need `deleted_at` if it's being hard-deleted via `@hard_delete_on_cascade` (see [Forcing hard delete during cascades](#forcing-hard-delete-during-cascades))
+| Association option | Soft-delete mode |
+| --- | --- |
+| `on_delete: :delete_all` | soft-deletes the child branch |
+| `on_delete: :nilify_all` | noops because the parent row still exists |
+| `on_delete: :nothing` | noops |
+
+If a related schema is being soft-deleted via `on_delete: :delete_all` but does
+not include `deleted_at`, the operation raises `ArgumentError`. It will NOT
+silently fail, skip, or hard delete.
+
+Related schemas do not need `deleted_at` when that branch is hard-deleted via
+`@hard_delete_on_cascade` (see [Forcing hard delete during cascades](#forcing-hard-delete-during-cascades)).
 
 ## Schema examples
 
@@ -46,7 +57,7 @@ end
 ```
 
 ```elixir
-# Do not cascade (parent row still exists, so there's nothing to nillify)
+# Do not cascade (parent row still exists, so there's nothing to nilify)
 schema "posts" do
   has_many :comments, Comment, on_delete: :nilify_all
 end
@@ -92,6 +103,17 @@ Repo.soft_delete(post)
 In the example above, `:comments` are soft-deleted if they support soft deletion, while `:ratings` are hard-deleted.
 
 Associations listed in `@hard_delete_on_cascade` do not need `deleted_at`.
+`@hard_delete_on_cascade` only switches associations that also use
+`on_delete: :delete_all`; it does not override `on_delete: :nilify_all`.
+
+Once Lazarus enters a hard-delete branch, descendant associations follow their
+own schema metadata recursively:
+
+| Association option | Hard-delete mode |
+| --- | --- |
+| `on_delete: :delete_all` | hard-deletes the child branch |
+| `on_delete: :nilify_all` | nulls the child foreign key |
+| `on_delete: :nothing` | noops and database constraints may reject the hard delete |
 
 ## Additional notes
 
