@@ -55,6 +55,14 @@ defmodule Lazarus.MixProject do
 
   defp package do
     [
+      files: [
+        "lib",
+        "guides",
+        "mix.exs",
+        "README.md",
+        "LICENSE"
+      ],
+      maintainers: ["Tomasz Kopec"],
       licenses: ["MIT"],
       links: %{
         "GitHub" => "https://github.com/kopasz/ecto_lazarus"
