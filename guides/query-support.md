@@ -287,16 +287,23 @@ from(post in Post,
 
 The same rule applies to nested raw sources inside subqueries. If Lazarus is
 recursing through a query and encounters an unsupported raw source anywhere in
-that nested structure, the read raises unless you pass `with_deleted: true`.
+that nested structure, the read raises unless you pass `with_deleted: true` or
+the source is configured as a repo-level bypass.
 
 Use one of these instead:
 
 - switch to the schema: `from(author in Author)`
 - attach the schema explicitly: `from(author in {"authors", Author})`
 - bypass Lazarus intentionally: `Repo.all(query, with_deleted: true)`
+- configure a third-party source with
+  [`bypass_schemas` or `bypass_tables`](repo-module-setup.md#bypassing-schemas-and-tables)
 
-`with_deleted: true` is the explicit bypass. On unsupported raw roots and
-joins, Lazarus leaves the query alone and does not raise.
+`with_deleted: true` is the explicit per-query bypass. Repo-level bypasses are
+for third-party sources Lazarus should always leave alone. On bypassed raw
+roots and joins, Lazarus leaves the query alone and does not raise.
+
+Read more about repo-level bypasses in
+[Bypassing schemas and tables](repo-module-setup.md#bypassing-schemas-and-tables).
 
 ```elixir
 from(row in "authors",

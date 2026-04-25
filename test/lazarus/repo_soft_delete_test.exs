@@ -1389,6 +1389,42 @@ defmodule Lazarus.RepoSoftDeleteTest do
       assert apply(Repo, :delete_all, [from(row in "bypass_only_records")]) == {1, nil}
     end
 
+    test "bypassed tables and schema source tables skip read-side raw source filtering" do
+      schema_record = %BypassSchema{label: "schema source read"} |> Repo.insert!()
+      Repo.insert_all("bypass_only_records", [%{label: "table read"}])
+
+      schema_source_query =
+        from(row in "bypass_schema_records",
+          where: field(row, :id) == ^schema_record.id,
+          select: field(row, :label)
+        )
+
+      table_query =
+        from(row in "bypass_only_records",
+          select: field(row, :label)
+        )
+
+      assert Repo.all(schema_source_query) == ["schema source read"]
+      assert Repo.all(table_query) == ["table read"]
+    end
+
+    test "bypassed tables skip read-side raw join filtering" do
+      active_location = insert_location()
+      deleted_location = insert_location(%{deleted_at: now()})
+      Repo.insert_all("bypass_only_records", [%{label: "joined table"}])
+
+      query =
+        from(location in TestLocation,
+          where: location.id in ^[active_location.id, deleted_location.id],
+          join: row in "bypass_only_records",
+          on: true,
+          select: {location.id, field(row, :label)}
+        )
+
+      # bypassed join is allowed and the non-bypassed root is still filtered.
+      assert Repo.all(query) == [{active_location.id, "joined table"}]
+    end
+
     test "with_deleted: true applies across nested preloads" do
       location = insert_location(%{deleted_at: now()})
       author_gone = insert_author(location, %{deleted_at: now()})

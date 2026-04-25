@@ -6,7 +6,7 @@ defmodule Lazarus.CustomPrepareQueryRepo do
     adapter: Ecto.Adapters.Postgres
 
   use Lazarus,
-    bypass_schemas: [Lazarus.TestSchemas.BypassSchema],
+    bypass_schemas: [Lazarus.TestSchemas.BypassSchema, Lazarus.TestSchemas.TestAuthor],
     bypass_tables: ["bypass_only_records"]
 
   import Ecto.Query
@@ -49,13 +49,16 @@ defmodule Lazarus.RepoPrepareQueryTest do
   import Ecto.Query
 
   alias Ecto.Adapters.SQL.Sandbox
+  alias Lazarus.TestSchemas.TestAccount
   alias Lazarus.TestSchemas.TestAuthor
   alias Lazarus.TestSchemas.TestLocation
+
+  @repos [Lazarus.CustomPrepareQueryRepo, Lazarus.WithDeletedPrepareQueryRepo]
 
   setup_all do
     repo_config = Application.fetch_env!(:lazarus, Lazarus.TestRepo)
 
-    for repo <- [Lazarus.CustomPrepareQueryRepo, Lazarus.WithDeletedPrepareQueryRepo] do
+    for repo <- @repos do
       Application.put_env(:lazarus, repo, repo_config)
       {:ok, _pid} = repo.start_link()
       Sandbox.mode(repo, :manual)
@@ -66,7 +69,7 @@ defmodule Lazarus.RepoPrepareQueryTest do
 
   setup tags do
     owners =
-      for repo <- [Lazarus.CustomPrepareQueryRepo, Lazarus.WithDeletedPrepareQueryRepo] do
+      for repo <- @repos do
         {repo, Sandbox.start_owner!(repo, shared: not tags[:async])}
       end
 
@@ -80,7 +83,7 @@ defmodule Lazarus.RepoPrepareQueryTest do
   end
 
   test "repo-defined prepare_query adds its own predicate and still keeps Lazarus filtering" do
-    query = from(author in TestAuthor)
+    query = from(account in TestAccount)
 
     {prepared_query, opts} = Lazarus.CustomPrepareQueryRepo.prepare_query(:all, query, [])
 
@@ -109,41 +112,57 @@ defmodule Lazarus.RepoPrepareQueryTest do
   end
 
   test "Repo.all still hides soft-deleted rows when user prepare_query does not call super" do
-    location =
-      %TestLocation{}
-      |> Ecto.Changeset.change(%{address: "Test location", deleted_at: nil})
-      |> Lazarus.CustomPrepareQueryRepo.insert!()
-
     _blocked =
-      %TestAuthor{}
+      %TestAccount{}
       |> Ecto.Changeset.change(%{
         name: "blocked-by-user",
-        test_location_id: location.id,
+        email: "blocked@example.com",
         deleted_at: nil
       })
       |> Lazarus.CustomPrepareQueryRepo.insert!()
 
     _gone =
-      %TestAuthor{}
+      %TestAccount{}
       |> Ecto.Changeset.change(%{
         name: "soft-deleted",
-        test_location_id: location.id,
+        email: "gone@example.com",
         deleted_at: DateTime.utc_now()
       })
       |> Lazarus.CustomPrepareQueryRepo.insert!()
 
     kept =
-      %TestAuthor{}
+      %TestAccount{}
       |> Ecto.Changeset.change(%{
         name: "kept",
-        test_location_id: location.id,
+        email: "kept@example.com",
         deleted_at: nil
       })
       |> Lazarus.CustomPrepareQueryRepo.insert!()
 
-    assert Lazarus.CustomPrepareQueryRepo.all(from(author in TestAuthor, select: author.name)) ==
+    assert Lazarus.CustomPrepareQueryRepo.all(from(account in TestAccount, select: account.name)) ==
              [
                kept.name
              ]
+  end
+
+  test "Repo.get returns soft-deleted rows for bypassed schema-aware sources" do
+    repo = Lazarus.CustomPrepareQueryRepo
+
+    location =
+      %TestLocation{}
+      |> Ecto.Changeset.change(%{address: "Bypass schema location", deleted_at: nil})
+      |> repo.insert!()
+
+    record =
+      %TestAuthor{}
+      |> Ecto.Changeset.change(%{
+        name: "soft-deleted bypassed schema",
+        test_location_id: location.id,
+        deleted_at: DateTime.utc_now()
+      })
+      |> repo.insert!()
+
+    assert %TestAuthor{id: id, deleted_at: %DateTime{}} = repo.get(TestAuthor, record.id)
+    assert id == record.id
   end
 end

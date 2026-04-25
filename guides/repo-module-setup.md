@@ -19,9 +19,9 @@ That does three things:
 
 ## Bypassing schemas and tables
 
-If your repo absolutely NEEDS to run original `delete` and `delete_all` functions on specific schemas/tables, you can whitelist schema modules and table names by passing in list of schemas as `bypass_schemas` and list of table names as `bypass_tables`.
+If your repo absolutely NEEDS to leave specific schemas/tables alone, you can whitelist schema modules and table names by passing in a list of schemas as `bypass_schemas` and a list of table names as `bypass_tables`.
 
-Please note that these options are not meant to be used to bypass schemas or tables accessible to you from within your project - they were designed with third party modules/libraries in mind that run `delete` and `delete_all` functions on your repo (e.g. when Oban deletes jobs from `oban_jobs` table).
+Bypassed sources keep ordinary `delete` and `delete_all` behavior and are also left alone by Lazarus read filtering. These options were designed with third party modules/libraries in mind that run queries and deletes on your repo (e.g. when Oban reads from or deletes jobs from `oban_jobs` table).
 
 ### Example
 

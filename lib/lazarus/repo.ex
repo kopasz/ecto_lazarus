@@ -29,9 +29,10 @@ defmodule Lazarus.Repo do
   ## `use` options
 
     * `:bypass_schemas` - schemas that should keep ordinary `delete*`
-      semantics and allow `delete_all*` against their source tables
+      semantics, allow `delete_all*` against their source tables, and skip
+      read-side filtering
     * `:bypass_tables` - schema-less table names that should keep ordinary
-      `delete_all*` semantics
+      `delete_all*` semantics and skip read-side raw-source filtering
 
   ## Example
 
@@ -375,7 +376,7 @@ defmodule Lazarus.Repo do
               if __internal_raw_source__(query) do
                 query
               else
-                Lazarus.Query.deep_filter_soft_deleted(query, opts)
+                Lazarus.Query.deep_filter_soft_deleted(query, __lazarus_read_filter_opts__(opts))
               end
 
             _other ->
@@ -385,22 +386,49 @@ defmodule Lazarus.Repo do
         {query, opts}
       end
 
-      defp __bypass_soft_delete__(%{__struct__: schema}) when schema in @bypass_schemas,
-        do: true
-
-      defp __bypass_soft_delete__(%Ecto.Changeset{data: %{__struct__: schema}})
-           when schema in @bypass_schemas,
-           do: true
-
       defp __bypass_soft_delete__(%Ecto.Query{from: %{source: {table, schema}}})
            when is_binary(table) do
-        table in @bypass_tables or
-          schema in @bypass_schemas or
+        __bypass_table__(table) or
+          __bypass_schema__(schema) or
           __bypass_schema_source__(table)
       end
 
-      defp __bypass_soft_delete__(schema) when schema in @bypass_schemas, do: true
+      defp __bypass_soft_delete__(%Ecto.Changeset{data: %{__struct__: schema}}) do
+        __bypass_schema__(schema)
+      end
+
+      defp __bypass_soft_delete__(%{__struct__: schema}) do
+        __bypass_schema__(schema)
+      end
+
+      defp __bypass_soft_delete__(schema) when is_atom(schema) do
+        __bypass_schema__(schema)
+      end
+
       defp __bypass_soft_delete__(_other), do: false
+
+      defp __bypass_table__(table), do: Enum.member?(@bypass_tables, table)
+      defp __bypass_schema__(schema), do: Enum.member?(@bypass_schemas, schema)
+
+      defp __lazarus_read_filter_opts__(opts) do
+        opts
+        |> Keyword.put(:_lazarus_bypass_schemas, @bypass_schemas)
+        |> Keyword.put(:_lazarus_bypass_tables, __lazarus_bypass_tables__())
+      end
+
+      defp __lazarus_bypass_tables__ do
+        @bypass_tables ++ __bypass_schema_sources__()
+      end
+
+      defp __bypass_schema_sources__ do
+        Enum.flat_map(@bypass_schemas, fn schema ->
+          if Code.ensure_loaded?(schema) and function_exported?(schema, :__schema__, 1) do
+            [schema.__schema__(:source)]
+          else
+            []
+          end
+        end)
+      end
 
       defp __bypass_schema_source__(table) do
         Enum.any?(@bypass_schemas, fn schema ->

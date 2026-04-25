@@ -46,6 +46,9 @@ defmodule Lazarus.Query do
       opts[:with_deleted] ->
         query
 
+      bypassed_source?({table, nil}, opts) ->
+        query
+
       derived_raw_source?(table, opts) ->
         query
 
@@ -61,6 +64,9 @@ defmodule Lazarus.Query do
        when is_atom(schema) do
     cond do
       opts[:with_deleted] ->
+        query
+
+      bypassed_source?(query.from.source, opts) ->
         query
 
       not schema_has_deleted_at?(schema) ->
@@ -185,6 +191,9 @@ defmodule Lazarus.Query do
       opts[:with_deleted] ->
         join
 
+      bypassed_join_source?(join, schema, opts) ->
+        join
+
       unsupported_raw_join_source?(join, opts) ->
         raise_unsupported_raw_source!(:join, join.source)
 
@@ -264,9 +273,29 @@ defmodule Lazarus.Query do
   defp source_schema(%Ecto.SubQuery{query: inner}), do: source_schema(inner.from.source)
   defp source_schema(_source), do: nil
 
+  defp bypassed_join_source?(%Ecto.Query.JoinExpr{source: source}, schema, opts) do
+    bypassed_source?(source, opts) or bypassed_schema?(schema, opts)
+  end
+
+  defp bypassed_source?({table, schema}, opts) when is_binary(table) do
+    table in bypass_tables(opts) or bypassed_schema?(schema, opts)
+  end
+
+  defp bypassed_source?({_table, schema}, opts), do: bypassed_schema?(schema, opts)
+  defp bypassed_source?(_source, _opts), do: false
+
+  defp bypassed_schema?(schema, opts) when is_atom(schema) and not is_nil(schema) do
+    schema in bypass_schemas(opts)
+  end
+
+  defp bypassed_schema?(_schema, _opts), do: false
+
+  defp bypass_tables(opts), do: Keyword.get(opts, :_lazarus_bypass_tables, [])
+  defp bypass_schemas(opts), do: Keyword.get(opts, :_lazarus_bypass_schemas, [])
+
   defp unsupported_raw_join_source?(%Ecto.Query.JoinExpr{source: {table, nil}}, opts)
        when is_binary(table) do
-    not derived_raw_source?(table, opts)
+    not (derived_raw_source?(table, opts) or bypassed_source?({table, nil}, opts))
   end
 
   defp unsupported_raw_join_source?(_join, _opts), do: false

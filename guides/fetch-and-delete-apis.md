@@ -55,7 +55,7 @@ account =
   |> Repo.preload([posts: [:comments]], with_deleted: true)
 ```
 
-Joined schema-backed sources follow the same `with_deleted` behavior as query roots. Unsupported raw (table names) roots and joins are not filtered automatically; they raise by default, and `with_deleted: true` is the explicit bypass.
+Joined schema-backed sources follow the same `with_deleted` behavior as query roots. Unsupported raw (table names) roots and joins are not filtered automatically; they raise by default. Use `with_deleted: true` for an explicit per-query bypass, or [repo-level `bypass_schemas` / `bypass_tables`](repo-module-setup.md#bypassing-schemas-and-tables) for third-party sources Lazarus should leave alone.
 
 See [Query Support](query-support.md) for the full query-shape rules.
 
