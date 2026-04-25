@@ -38,6 +38,13 @@ defmodule Lazarus.Runtime do
     :_lazarus_soft_delete_set
   ]
 
+  @transaction_option_keys [
+    :log,
+    :telemetry_event,
+    :telemetry_options,
+    :timeout
+  ]
+
   @doc """
   Soft-deletes a single Ecto schema struct or changeset by setting its
   deleted-at field.
@@ -138,9 +145,21 @@ defmodule Lazarus.Runtime do
   """
   def soft_delete_all(repo, queryable, opts \\ []) do
     if Keyword.get(opts, :cascade, true) do
-      soft_delete_all_with_cascade(repo, queryable, opts)
+      transact(repo, opts, fn ->
+        soft_delete_all_with_cascade(repo, queryable, opts)
+      end)
     else
       soft_delete_all_without_cascade(repo, queryable, opts)
+    end
+  end
+
+  defp transact(repo, opts, fun) do
+    case repo.transact(fn -> {:ok, fun.()} end, transaction_opts(opts)) do
+      {:ok, result} ->
+        result
+
+      {:error, reason} ->
+        raise RuntimeError, "Lazarus transaction rolled back: #{inspect(reason)}"
     end
   end
 
@@ -430,6 +449,7 @@ defmodule Lazarus.Runtime do
   defp put_struct_prefix(opts, _struct), do: opts
 
   defp repo_opts(opts), do: Keyword.drop(opts, @lazarus_option_keys)
+  defp transaction_opts(opts), do: Keyword.take(opts, @transaction_option_keys)
 
   defp schema_has_field?(schema, field) when is_atom(schema) do
     function_exported?(schema, :__schema__, 1) and field in schema.__schema__(:fields)

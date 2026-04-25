@@ -101,6 +101,12 @@ defmodule Lazarus.TestSchemas.TestAccountNoHardDelete do
     field(:email, :string)
     field(:name, :string)
 
+    has_many(:soft_accounts, Lazarus.TestSchemas.TestAccount,
+      on_delete: :delete_all,
+      foreign_key: :id,
+      references: :id
+    )
+
     has_many(:test_tokens, Lazarus.TestSchemas.TestToken,
       on_delete: :delete_all,
       foreign_key: :test_account_id

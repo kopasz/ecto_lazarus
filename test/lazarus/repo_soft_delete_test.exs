@@ -1322,7 +1322,7 @@ defmodule Lazarus.RepoSoftDeleteTest do
       author = insert_author(location)
 
       assert_raise RuntimeError, "boom", fn ->
-        Repo.transaction(fn ->
+        Repo.transact(fn ->
           _ = Repo.soft_delete!(author)
           raise "boom"
         end)
@@ -1788,6 +1788,55 @@ defmodule Lazarus.RepoSoftDeleteTest do
           from(test_account in TestAccountNoHardDelete, where: test_account.id == ^account.id)
         )
       end
+    end
+
+    test "soft_delete_all cascade rolls back sibling branch writes when a later branch raises" do
+      account =
+        %TestAccountNoHardDelete{}
+        |> Ecto.Changeset.change(%{email: "rollback@example.com", name: "Rollback"})
+        |> Repo.insert!()
+
+      token =
+        %TestToken{}
+        |> Ecto.Changeset.change(%{
+          token: "rollback_token",
+          expires_at: DateTime.add(DateTime.utc_now(), 3600, :second),
+          test_account_id: account.id
+        })
+        |> Repo.insert!()
+
+      assert_raise ArgumentError, ~r/does not define :deleted_at/, fn ->
+        Repo.soft_delete_all(
+          from(account in TestAccountNoHardDelete, where: account.id == ^account.id),
+          cascade: true
+        )
+      end
+
+      assert Repo.get!(TestAccountNoHardDelete, account.id).deleted_at == nil
+      assert Repo.get!(TestToken, token.id).id == token.id
+    end
+
+    test "single-struct soft_delete rolls back sibling branch writes when a later branch raises" do
+      account =
+        %TestAccountNoHardDelete{}
+        |> Ecto.Changeset.change(%{email: "single-rollback@example.com", name: "Single Rollback"})
+        |> Repo.insert!()
+
+      token =
+        %TestToken{}
+        |> Ecto.Changeset.change(%{
+          token: "single_rollback_token",
+          expires_at: DateTime.add(DateTime.utc_now(), 3600, :second),
+          test_account_id: account.id
+        })
+        |> Repo.insert!()
+
+      assert_raise ArgumentError, ~r/does not define :deleted_at/, fn ->
+        Repo.soft_delete(account, cascade: true)
+      end
+
+      assert Repo.get!(TestAccountNoHardDelete, account.id).deleted_at == nil
+      assert Repo.get!(TestToken, token.id).id == token.id
     end
 
     test "3-level cascades propagate deletion_reason through the graph" do
