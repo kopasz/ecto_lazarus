@@ -1,10 +1,13 @@
 defmodule Lazarus.MixProject do
   use Mix.Project
 
+  @version "0.1.0"
+  @source_url "https://github.com/kopasz/ecto_lazarus"
+
   def project do
     [
       app: :lazarus,
-      version: "0.1.0",
+      version: @version,
       elixir: "~> 1.18",
       elixirc_paths: elixirc_paths(Mix.env()),
       start_permanent: Mix.env() == :prod,
@@ -12,7 +15,8 @@ defmodule Lazarus.MixProject do
       package: package(),
       docs: [
         main: "readme",
-        source_url: "https://github.com/kopasz/ecto_lazarus",
+        source_url: @source_url,
+        source_ref: "v#{@version}",
         extras: [
           "README.md",
           "guides/repo-module-setup.md",
@@ -65,7 +69,7 @@ defmodule Lazarus.MixProject do
       maintainers: ["Tomasz Kopec"],
       licenses: ["MIT"],
       links: %{
-        "GitHub" => "https://github.com/kopasz/ecto_lazarus"
+        "GitHub" => @source_url
       }
     ]
   end
