@@ -17,11 +17,37 @@ That does three things:
 - Adds explicit `Repo.soft_delete*` and `Repo.hard_delete*` functions
 - Filters soft-deleted rows out of normal reads by default
 
+## Allowing raw SQL by default
+
+By default Lazarus rejects raw SQL fragments and direct SQL calls through the
+Repo because it cannot inspect arbitrary SQL. If a repo intentionally allows
+raw SQL broadly, configure it at the Repo boundary:
+
+```elixir
+defmodule MyApp.Repo do
+  use Ecto.Repo, otp_app: :my_app, adapter: Ecto.Adapters.Postgres
+
+  use Lazarus,
+    allow_raw_sql: true
+end
+```
+
+Repo-level `allow_raw_sql: true` is generally not recommended. It compromises
+safety by removing Lazarus' ability to nudge developers toward schema-aware
+Ecto patterns it can inspect, so it should only be used as a last resort when
+raw SQL restrictions are too disruptive and narrower per-call opts or a separate
+repo will not work.
+
 ## Bypassing schemas and tables
 
 If your repo absolutely NEEDS to leave specific schemas/tables alone, you can whitelist schema modules and table names by passing in a list of schemas as `bypass_schemas` and a list of table names as `bypass_tables`.
 
 Bypassed sources keep ordinary `delete` and `delete_all` behavior and are also left alone by Lazarus read filtering. These options were designed with third party modules/libraries in mind that run queries and deletes on your repo (e.g. when Oban reads from or deletes jobs from `oban_jobs` table).
+
+When a bypassed source is the root of an Ecto query, Lazarus leaves that query
+alone, including fragments inside it. A bypassed join source is allowed, but it
+does not make unrelated fragments elsewhere in the query safe. Bypasses do not
+apply to direct raw SQL calls such as `Repo.query!/3`.
 
 ### Example
 

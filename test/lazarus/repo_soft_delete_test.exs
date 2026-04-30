@@ -40,14 +40,16 @@ defmodule Lazarus.RepoSoftDeleteTest do
     prefix = "tenant_#{System.unique_integer([:positive])}"
     quoted_prefix = quoted_identifier(prefix)
 
-    Repo.query!("CREATE SCHEMA #{quoted_prefix}")
+    Repo.query!("CREATE SCHEMA #{quoted_prefix}", [], allow_raw_sql: true)
 
     for table <- tables do
       quoted_table = quoted_identifier(table)
 
       Repo.query!(
         "CREATE TABLE #{quoted_prefix}.#{quoted_table} " <>
-          "(LIKE #{quoted_identifier("public")}.#{quoted_table} INCLUDING ALL)"
+          "(LIKE #{quoted_identifier("public")}.#{quoted_table} INCLUDING ALL)",
+        [],
+        allow_raw_sql: true
       )
     end
 
@@ -168,6 +170,22 @@ defmodule Lazarus.RepoSoftDeleteTest do
   defp normalize_bulk_return(nil), do: nil
   defp normalize_bulk_return(rows) when is_list(rows), do: Enum.sort(rows)
   defp projected_bool(value), do: value in [true, 1]
+
+  defp assert_raw_sql_read_requires_opt(query, expected) do
+    assert_raise ArgumentError, ~r/unsafe query fragments are not allowed/, fn ->
+      Repo.all(query)
+    end
+
+    assert_raise ArgumentError, ~r/unsafe query fragments are not allowed/, fn ->
+      Repo.all(query, with_deleted: true)
+    end
+
+    assert_raise ArgumentError, ~r/unsafe query fragments are not allowed/, fn ->
+      Repo.all(query, allow_schema_less_sources: true)
+    end
+
+    assert Repo.all(query, allow_raw_sql: true) == expected
+  end
 
   describe "base filtering on TestAuthor and TestLocation" do
     test "get/all hide soft-deleted authors by default; with_deleted opts in" do
@@ -427,6 +445,55 @@ defmodule Lazarus.RepoSoftDeleteTest do
       assert ids_with_deleted == Enum.sort([gone.id, kept.id])
     end
 
+    test "association joins from subquery roots use the inner source schema" do
+      location = insert_location()
+      gone = insert_author(location, %{deleted_at: now()})
+      kept = insert_author(location)
+
+      location_subquery =
+        from(location in TestLocation,
+          where: location.id == ^location.id,
+          select: location
+        )
+
+      ids =
+        from(location in subquery(location_subquery),
+          join: author in assoc(location, :test_authors),
+          order_by: author.id,
+          select: author.id
+        )
+        |> Repo.all()
+
+      assert ids == [kept.id]
+
+      ids_with_deleted =
+        from(location in subquery(location_subquery),
+          join: author in assoc(location, :test_authors),
+          order_by: author.id,
+          select: author.id
+        )
+        |> Repo.all(with_deleted: true)
+
+      assert ids_with_deleted == [gone.id, kept.id]
+    end
+
+    test "fragment-backed roots still filter schema-backed joins when raw SQL is allowed" do
+      location = insert_location()
+      gone = insert_author(location, %{deleted_at: now()})
+      kept = insert_author(location)
+
+      query =
+        from(location in fragment("select ?::integer as id", ^location.id),
+          join: author in TestAuthor,
+          on: author.test_location_id == location.id,
+          order_by: author.id,
+          select: author.id
+        )
+
+      assert Repo.all(query, allow_raw_sql: true) == [kept.id]
+      assert Repo.all(query, allow_raw_sql: true, with_deleted: true) == [gone.id, kept.id]
+    end
+
     test "cross joins are filtered by default and with_deleted opts in" do
       location = insert_location()
       gone = insert_author(location, %{deleted_at: now()})
@@ -453,6 +520,35 @@ defmodule Lazarus.RepoSoftDeleteTest do
         |> Repo.all(with_deleted: true)
 
       assert ids_with_deleted == [gone.id, kept.id]
+    end
+
+    test "cross joins to schemas without soft-delete fields are left unchanged" do
+      account =
+        %TestAccount{}
+        |> Ecto.Changeset.change(%{
+          email: "cross-join-token@example.com",
+          name: "Cross join token account",
+          deleted_at: nil
+        })
+        |> Repo.insert!()
+
+      token =
+        %TestToken{}
+        |> Ecto.Changeset.change(%{
+          token: "cross-join-token",
+          test_account_id: account.id
+        })
+        |> Repo.insert!()
+
+      ids =
+        from(account in TestAccount,
+          cross_join: token in TestToken,
+          where: account.id == ^account.id and token.test_account_id == account.id,
+          select: token.id
+        )
+        |> Repo.all()
+
+      assert ids == [token.id]
     end
 
     test "cross lateral joins backed by subqueries are filtered by default and with_deleted opts in" do
@@ -646,7 +742,7 @@ defmodule Lazarus.RepoSoftDeleteTest do
       assert Repo.all(query, with_deleted: true) |> Enum.sort() == Enum.sort([gone.id, kept.id])
     end
 
-    test "nested unsupported raw sources raise on default reads and with_deleted bypasses them" do
+    test "nested schema-less sources raise unless allow_schema_less_sources opts in" do
       location = insert_location()
       _gone = insert_author(location, %{deleted_at: now()})
       _kept = insert_author(location)
@@ -664,11 +760,19 @@ defmodule Lazarus.RepoSoftDeleteTest do
           select: location.id
         )
 
-      assert_raise ArgumentError, ~r/unsupported raw sources like "test_authors"/, fn ->
+      assert_raise ArgumentError, ~r/schema-less sources like "test_authors"/, fn ->
         Repo.all(query)
       end
 
-      assert Repo.all(query, with_deleted: true) == [location.id]
+      assert_raise ArgumentError, ~r/schema-less sources like "test_authors"/, fn ->
+        Repo.all(query, with_deleted: true)
+      end
+
+      assert_raise ArgumentError, ~r/schema-less sources like "test_authors"/, fn ->
+        Repo.all(query, allow_raw_sql: true)
+      end
+
+      assert Repo.all(query, allow_schema_less_sources: true) == [location.id]
     end
 
     test "distinct subqueries are filtered by default and with_deleted opts in" do
@@ -737,8 +841,261 @@ defmodule Lazarus.RepoSoftDeleteTest do
     end
   end
 
-  describe "raw source policy" do
-    test "unsupported raw root sources raise on default reads and with_deleted bypasses them" do
+  describe "unsafe fragment policy" do
+    test "where fragments raise by default and allow_raw_sql opts in" do
+      location = insert_location()
+      kept = insert_author(location)
+
+      query =
+        from(author in TestAuthor,
+          where: fragment("? = ?", author.id, ^kept.id),
+          select: author.id
+        )
+
+      assert_raw_sql_read_requires_opt(query, [kept.id])
+    end
+
+    test "select fragments raise by default and allow_raw_sql opts in" do
+      location = insert_location()
+      kept = insert_author(location)
+
+      query =
+        from(author in TestAuthor,
+          where: author.id == ^kept.id,
+          select: fragment("?", author.id)
+        )
+
+      assert_raw_sql_read_requires_opt(query, [kept.id])
+    end
+
+    test "exists fragments raise by default and allow_raw_sql opts in" do
+      location = insert_location()
+      _kept = insert_author(location)
+
+      author_exists_query =
+        from(author in TestAuthor,
+          where: fragment("? = ?", author.test_location_id, parent_as(:location).id),
+          select: 1
+        )
+
+      query =
+        from(location in TestLocation,
+          as: :location,
+          where: exists(author_exists_query),
+          select: location.id
+        )
+
+      assert_raw_sql_read_requires_opt(query, [location.id])
+    end
+
+    test "distinct fragments raise by default and allow_raw_sql opts in" do
+      location = insert_location()
+      kept = insert_author(location)
+
+      query =
+        from(author in TestAuthor,
+          where: author.id == ^kept.id,
+          distinct: fragment("?", author.name),
+          select: author.id
+        )
+
+      assert_raw_sql_read_requires_opt(query, [kept.id])
+    end
+
+    test "order_by fragments raise by default and allow_raw_sql opts in" do
+      location = insert_location()
+      kept = insert_author(location)
+
+      query =
+        from(author in TestAuthor,
+          where: author.id == ^kept.id,
+          order_by: fragment("?", author.id),
+          select: author.id
+        )
+
+      assert_raw_sql_read_requires_opt(query, [kept.id])
+    end
+
+    test "group_by fragments raise by default and allow_raw_sql opts in" do
+      location = insert_location()
+      _kept = insert_author(location)
+
+      query =
+        from(author in TestAuthor,
+          where: author.test_location_id == ^location.id,
+          group_by: fragment("?", author.test_location_id),
+          select: count(author.id)
+        )
+
+      assert_raw_sql_read_requires_opt(query, [1])
+    end
+
+    test "having fragments raise by default and allow_raw_sql opts in" do
+      location = insert_location()
+      _kept = insert_author(location)
+
+      query =
+        from(author in TestAuthor,
+          where: author.test_location_id == ^location.id,
+          group_by: author.test_location_id,
+          having: fragment("count(?) > 0", author.id),
+          select: author.test_location_id
+        )
+
+      assert_raw_sql_read_requires_opt(query, [location.id])
+    end
+
+    test "limit fragments raise by default and allow_raw_sql opts in" do
+      location = insert_location()
+      kept = insert_author(location)
+
+      query =
+        from(author in TestAuthor,
+          where: author.test_location_id == ^location.id,
+          order_by: author.id,
+          limit: fragment("?", ^1),
+          select: author.id
+        )
+
+      assert_raw_sql_read_requires_opt(query, [kept.id])
+    end
+
+    test "offset fragments raise by default and allow_raw_sql opts in" do
+      location = insert_location()
+      _first = insert_author(location)
+      second = insert_author(location)
+
+      query =
+        from(author in TestAuthor,
+          where: author.test_location_id == ^location.id,
+          order_by: author.id,
+          offset: fragment("?", ^1),
+          select: author.id
+        )
+
+      assert_raw_sql_read_requires_opt(query, [second.id])
+    end
+
+    test "join on fragments raise by default and allow_raw_sql opts in" do
+      location = insert_location()
+      kept = insert_author(location)
+
+      query =
+        from(location in TestLocation,
+          where: location.id == ^location.id,
+          join: author in TestAuthor,
+          on: fragment("? = ?", author.test_location_id, location.id),
+          select: author.id
+        )
+
+      assert_raw_sql_read_requires_opt(query, [kept.id])
+    end
+
+    test "window fragments raise by default and allow_raw_sql opts in" do
+      location = insert_location()
+      _kept = insert_author(location)
+
+      query =
+        from(author in TestAuthor,
+          where: author.test_location_id == ^location.id,
+          windows: [
+            authors: [
+              partition_by: fragment("?", author.test_location_id),
+              order_by: author.id
+            ]
+          ],
+          select: over(row_number(), :authors)
+        )
+
+      assert_raw_sql_read_requires_opt(query, [1])
+    end
+
+    test "CTE-contained fragments raise by default and allow_raw_sql opts in" do
+      location = insert_location()
+      _gone = insert_author(location, %{deleted_at: now()})
+      kept = insert_author(location)
+
+      cte =
+        from(author in TestAuthor,
+          where: fragment("? = ?", author.test_location_id, ^location.id),
+          select: %{id: author.id}
+        )
+
+      query =
+        from(row in "visible_authors_with_fragments",
+          order_by: field(row, :id),
+          select: field(row, :id)
+        )
+        |> with_cte("visible_authors_with_fragments", as: ^cte)
+
+      assert_raw_sql_read_requires_opt(query, [kept.id])
+    end
+
+    test "combination query fragments raise by default and allow_raw_sql opts in" do
+      location = insert_location()
+      kept = insert_author(location)
+
+      query_a =
+        from(author in TestAuthor,
+          where: fragment("? = ?", author.id, ^kept.id),
+          select: author.id
+        )
+
+      query_b =
+        from(author in TestAuthor,
+          where: author.id == ^kept.id,
+          select: author.id
+        )
+
+      query =
+        query_a
+        |> union_all(^query_b)
+
+      assert_raw_sql_read_requires_opt(query, [kept.id, kept.id])
+    end
+
+    test "fragment-backed root sources raise by default and allow_raw_sql opts in" do
+      query =
+        from(row in fragment("select ?::integer as id", ^123),
+          select: row.id
+        )
+
+      assert_raw_sql_read_requires_opt(query, [123])
+    end
+
+    test "fragment-backed join sources raise by default and allow_raw_sql opts in" do
+      location = insert_location()
+      kept = insert_author(location)
+
+      query =
+        from(location in TestLocation,
+          where: location.id == ^location.id,
+          join:
+            row in fragment(
+              "select ?::integer as test_location_id, ?::integer as id",
+              ^location.id,
+              ^kept.id
+            ),
+          on: row.test_location_id == location.id,
+          select: row.id
+        )
+
+      assert_raw_sql_read_requires_opt(query, [kept.id])
+    end
+
+    test "fragment-backed CTE definitions raise by default and allow_raw_sql opts in" do
+      query =
+        from(row in "raw_author_ids",
+          select: field(row, :id)
+        )
+        |> with_cte("raw_author_ids", as: fragment("select ?::integer as id", ^321))
+
+      assert_raw_sql_read_requires_opt(query, [321])
+    end
+  end
+
+  describe "schema-less source policy" do
+    test "schema-less root sources raise unless allow_schema_less_sources opts in" do
       location = insert_location()
       gone = insert_author(location, %{deleted_at: now()})
       kept = insert_author(location)
@@ -749,14 +1106,22 @@ defmodule Lazarus.RepoSoftDeleteTest do
           select: field(row, :id)
         )
 
-      assert_raise ArgumentError, ~r/unsupported raw sources like "test_authors"/, fn ->
+      assert_raise ArgumentError, ~r/schema-less sources like "test_authors"/, fn ->
         Repo.all(query)
       end
 
-      assert Repo.all(query, with_deleted: true) == [gone.id, kept.id]
+      assert_raise ArgumentError, ~r/schema-less sources like "test_authors"/, fn ->
+        Repo.all(query, with_deleted: true)
+      end
+
+      assert_raise ArgumentError, ~r/schema-less sources like "test_authors"/, fn ->
+        Repo.all(query, allow_raw_sql: true)
+      end
+
+      assert Repo.all(query, allow_schema_less_sources: true) == [gone.id, kept.id]
     end
 
-    test "unsupported raw join sources raise on default reads and with_deleted bypasses them" do
+    test "schema-less join sources raise unless allow_schema_less_sources opts in" do
       location = insert_location()
       gone = insert_author(location, %{deleted_at: now()})
       kept = insert_author(location)
@@ -770,11 +1135,44 @@ defmodule Lazarus.RepoSoftDeleteTest do
           select: field(row, :id)
         )
 
-      assert_raise ArgumentError, ~r/unsupported raw join sources like "test_authors"/, fn ->
+      assert_raise ArgumentError, ~r/schema-less join sources like "test_authors"/, fn ->
         Repo.all(query)
       end
 
-      assert Repo.all(query, with_deleted: true) == [gone.id, kept.id]
+      assert_raise ArgumentError, ~r/schema-less join sources like "test_authors"/, fn ->
+        Repo.all(query, with_deleted: true)
+      end
+
+      assert_raise ArgumentError, ~r/schema-less join sources like "test_authors"/, fn ->
+        Repo.all(query, allow_raw_sql: true)
+      end
+
+      assert Repo.all(query, allow_schema_less_sources: true) == [gone.id, kept.id]
+    end
+
+    test "queries with raw SQL and schema-less sources require both opts" do
+      location = insert_location()
+      kept = insert_author(location)
+
+      query =
+        from(row in "test_authors",
+          where: fragment("? = ?", field(row, :id), ^kept.id),
+          select: field(row, :id)
+        )
+
+      assert_raise ArgumentError, ~r/unsafe query fragments are not allowed/, fn ->
+        Repo.all(query)
+      end
+
+      assert_raise ArgumentError, ~r/unsafe query fragments are not allowed/, fn ->
+        Repo.all(query, allow_schema_less_sources: true)
+      end
+
+      assert_raise ArgumentError, ~r/schema-less sources like "test_authors"/, fn ->
+        Repo.all(query, allow_raw_sql: true)
+      end
+
+      assert Repo.all(query, allow_raw_sql: true, allow_schema_less_sources: true) == [kept.id]
     end
 
     test "schema-attached tuple roots behave like schema-aware sources" do
@@ -808,6 +1206,67 @@ defmodule Lazarus.RepoSoftDeleteTest do
 
       assert Repo.all(query) == [kept.id]
       assert Repo.all(query, with_deleted: true) == [gone.id, kept.id]
+    end
+  end
+
+  describe "direct raw SQL policy" do
+    test "Repo.query raises by default and allow_raw_sql opts in" do
+      assert_raise ArgumentError, ~r/raw SQL calls are not allowed/, fn ->
+        Repo.query("SELECT $1::integer", [42])
+      end
+
+      assert_raise ArgumentError, ~r/raw SQL calls are not allowed/, fn ->
+        Repo.query("SELECT $1::integer", [42], allow_schema_less_sources: true)
+      end
+
+      assert {:ok, %{rows: [[42]]}} =
+               Repo.query("SELECT $1::integer", [42],
+                 allow_raw_sql: true,
+                 allow_schema_less_sources: true
+               )
+    end
+
+    test "Repo.query! raises by default and allow_raw_sql opts in" do
+      assert_raise ArgumentError, ~r/raw SQL calls are not allowed/, fn ->
+        Repo.query!("SELECT $1::integer", [42])
+      end
+
+      assert %{rows: [[42]]} = Repo.query!("SELECT $1::integer", [42], allow_raw_sql: true)
+    end
+
+    test "Repo.query_many raises by default and delegates when allow_raw_sql opts in" do
+      assert_raise ArgumentError, ~r/raw SQL calls are not allowed/, fn ->
+        Repo.query_many("SELECT $1::integer", [42])
+      end
+
+      assert_raise RuntimeError, ~r/query_many is not supported in the PostgreSQL adapter/, fn ->
+        Repo.query_many("SELECT $1::integer", [42], allow_raw_sql: true)
+      end
+    end
+
+    test "Repo.query_many! raises by default and delegates when allow_raw_sql opts in" do
+      assert_raise ArgumentError, ~r/raw SQL calls are not allowed/, fn ->
+        Repo.query_many!("SELECT $1::integer", [42])
+      end
+
+      assert_raise RuntimeError, ~r/query_many is not supported in the PostgreSQL adapter/, fn ->
+        Repo.query_many!("SELECT $1::integer", [42], allow_raw_sql: true)
+      end
+    end
+
+    test "raw SQL streams raise by default and allow_raw_sql opts in" do
+      assert_raise ArgumentError, ~r/raw SQL calls are not allowed/, fn ->
+        Repo.stream("SELECT $1::integer", [42], [])
+      end
+
+      assert {:ok, [%{rows: [[42]]}]} =
+               Repo.transact(fn ->
+                 result =
+                   Repo.stream("SELECT $1::integer", [42], allow_raw_sql: true)
+                   |> Enum.to_list()
+
+                 {:ok, result}
+               end)
     end
   end
 
@@ -901,7 +1360,7 @@ defmodule Lazarus.RepoSoftDeleteTest do
                normalize_bulk_return(expected_hard_returned)
     end
 
-    test "soft_delete_all raises for unsupported raw source queries" do
+    test "soft_delete_all raises for schema-less source queries" do
       location = insert_location()
       author = insert_author(location)
 
@@ -913,6 +1372,67 @@ defmodule Lazarus.RepoSoftDeleteTest do
       assert_raise ArgumentError, ~r/soft_delete_all\/3 requires a schema-aware source/, fn ->
         Repo.soft_delete_all(query)
       end
+
+      assert_raise ArgumentError, ~r/soft_delete_all\/3 requires a schema-aware source/, fn ->
+        Repo.soft_delete_all(query, allow_raw_sql: true)
+      end
+
+      assert_raise ArgumentError, ~r/soft_delete_all\/3 requires a schema-aware source/, fn ->
+        Repo.soft_delete_all(query, allow_schema_less_sources: true)
+      end
+
+      assert_raise ArgumentError, ~r/soft_delete_all\/3 requires a schema-aware source/, fn ->
+        Repo.soft_delete_all(query, allow_raw_sql: true, allow_schema_less_sources: true)
+      end
+    end
+
+    test "soft_delete_all raises for fragment-backed roots even when raw SQL is allowed" do
+      query =
+        from(row in fragment("select ?::integer as id", ^123),
+          where: row.id == ^123
+        )
+
+      assert_raise ArgumentError, ~r/soft_delete_all\/3 requires a schema-aware source/, fn ->
+        Repo.soft_delete_all(query, allow_raw_sql: true)
+      end
+    end
+
+    test "soft_delete_all raises for fragment predicates unless allow_raw_sql opts in" do
+      location = insert_location()
+      author = insert_author(location)
+
+      query =
+        from(author in TestAuthor,
+          where: fragment("? = ?", author.id, ^author.id)
+        )
+
+      assert_raise ArgumentError, ~r/unsafe query fragments are not allowed/, fn ->
+        Repo.soft_delete_all(query)
+      end
+
+      assert Repo.soft_delete_all(query, allow_raw_sql: true) == {1, nil}
+      assert Repo.get(TestAuthor, author.id) == nil
+      assert Repo.get(TestAuthor, author.id, with_deleted: true).deleted_at != nil
+    end
+
+    test "soft_delete_all raises for fragment joins unless allow_raw_sql opts in" do
+      location = insert_location()
+      author = insert_author(location)
+
+      query =
+        from(author in TestAuthor,
+          join: location in TestLocation,
+          on: fragment("? = ?", author.test_location_id, location.id),
+          where: author.id == ^author.id
+        )
+
+      assert_raise ArgumentError, ~r/unsafe query fragments are not allowed/, fn ->
+        Repo.soft_delete_all(query)
+      end
+
+      assert Repo.soft_delete_all(query, allow_raw_sql: true) == {1, nil}
+      assert Repo.get(TestAuthor, author.id) == nil
+      assert Repo.get(TestAuthor, author.id, with_deleted: true).deleted_at != nil
     end
 
     test "soft_delete_all raises for subquery roots" do
@@ -967,7 +1487,7 @@ defmodule Lazarus.RepoSoftDeleteTest do
                "Tenant cleanup"
     end
 
-    test "hard_delete_all remains available for unsupported raw source queries" do
+    test "hard_delete_all remains available for schema-less source queries" do
       Repo.insert_all("bypass_only_records", [%{label: "one"}, %{label: "two"}])
 
       assert Repo.hard_delete_all(from(row in "bypass_only_records")) == {2, nil}
@@ -1408,6 +1928,33 @@ defmodule Lazarus.RepoSoftDeleteTest do
       assert Repo.all(table_query) == ["table read"]
     end
 
+    test "bypassed root sources allow fragments without allow_raw_sql" do
+      schema_record = %BypassSchema{label: "schema fragment read"} |> Repo.insert!()
+      Repo.insert_all("bypass_only_records", [%{label: "table fragment read"}])
+
+      schema_query =
+        from(row in BypassSchema,
+          where: fragment("? = ?", row.id, ^schema_record.id),
+          select: row.label
+        )
+
+      schema_source_query =
+        from(row in "bypass_schema_records",
+          where: fragment("? = ?", field(row, :id), ^schema_record.id),
+          select: field(row, :label)
+        )
+
+      table_query =
+        from(row in "bypass_only_records",
+          where: fragment("? = ?", field(row, :label), ^"table fragment read"),
+          select: field(row, :label)
+        )
+
+      assert Repo.all(schema_query) == ["schema fragment read"]
+      assert Repo.all(schema_source_query) == ["schema fragment read"]
+      assert Repo.all(table_query) == ["table fragment read"]
+    end
+
     test "bypassed tables skip read-side raw join filtering" do
       active_location = insert_location()
       deleted_location = insert_location(%{deleted_at: now()})
@@ -1423,6 +1970,23 @@ defmodule Lazarus.RepoSoftDeleteTest do
 
       # bypassed join is allowed and the non-bypassed root is still filtered.
       assert Repo.all(query) == [{active_location.id, "joined table"}]
+    end
+
+    test "bypassed raw joins do not allow unrelated fragments" do
+      active_location = insert_location()
+      Repo.insert_all("bypass_only_records", [%{label: "joined table"}])
+
+      query =
+        from(location in TestLocation,
+          where: fragment("? = ?", location.id, ^active_location.id),
+          join: row in "bypass_only_records",
+          on: true,
+          select: {location.id, field(row, :label)}
+        )
+
+      assert_raise ArgumentError, ~r/unsafe query fragments are not allowed/, fn ->
+        Repo.all(query)
+      end
     end
 
     test "with_deleted: true applies across nested preloads" do

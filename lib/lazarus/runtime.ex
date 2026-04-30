@@ -34,9 +34,14 @@ defmodule Lazarus.Runtime do
     :skip_associations,
     :cascade_depth,
     :with_deleted,
+    :allow_raw_sql,
+    :allow_schema_less_sources,
     :_visited,
     :_lazarus_soft_delete_set
   ]
+
+  @repo_option_keys @lazarus_option_keys
+  @read_repo_option_keys @lazarus_option_keys -- [:allow_raw_sql, :allow_schema_less_sources]
 
   @transaction_option_keys [
     :log,
@@ -137,6 +142,9 @@ defmodule Lazarus.Runtime do
     * `:cascade_depth` - non-negative integer recursion cap for cascading
       (default: `10`; values less than or equal to `0` raise when cascading is
       enabled)
+    * `:allow_raw_sql` - boolean controlling whether fragments are allowed in
+      the bulk soft-delete query (accepted values: `true`, `false`; default:
+      `false`)
 
   ## Query Requirements
 
@@ -144,6 +152,10 @@ defmodule Lazarus.Runtime do
   subquery roots are rejected for soft-delete writes.
   """
   def soft_delete_all(repo, queryable, opts \\ []) do
+    queryable
+    |> Ecto.Queryable.to_query()
+    |> Lazarus.Query.reject_unsafe_query!(opts)
+
     if Keyword.get(opts, :cascade, true) do
       transact(repo, opts, fn ->
         soft_delete_all_with_cascade(repo, queryable, opts)
@@ -220,7 +232,7 @@ defmodule Lazarus.Runtime do
        when mode in [:soft, :hard] do
     current_query = current_query(query, schema, mode)
 
-    if repo.exists?(current_query, repo_opts(opts)) do
+    if repo.exists?(current_query, read_repo_opts(opts)) do
       if depth <= 0 do
         raise RuntimeError, "cascade depth limit reached (possible circular reference)"
       end
@@ -376,7 +388,7 @@ defmodule Lazarus.Runtime do
        when is_binary(table) do
     raise ArgumentError,
           "#{operation} requires a schema-aware source (MyApp.Schema or {#{inspect(table)}, MyApp.Schema}), " <>
-            "got unsupported raw source #{inspect(table)}"
+            "got schema-less source #{inspect(table)}"
   end
 
   defp ensure_schema_aware_root_source!(%Ecto.Query{from: %{source: %Ecto.SubQuery{}}}, operation) do
@@ -396,7 +408,7 @@ defmodule Lazarus.Runtime do
 
   defp maybe_load_soft_deleted_struct(repo, struct, schema, id, set, opts) do
     if Keyword.get(opts, :reload_after_delete, Config.reload_after_delete(repo)) do
-      repo.get!(schema, id, Keyword.put(repo_opts(opts), :with_deleted, true))
+      repo.get!(schema, id, Keyword.put(read_repo_opts(opts), :with_deleted, true))
     else
       struct
       |> struct(Map.new(set))
@@ -448,7 +460,8 @@ defmodule Lazarus.Runtime do
 
   defp put_struct_prefix(opts, _struct), do: opts
 
-  defp repo_opts(opts), do: Keyword.drop(opts, @lazarus_option_keys)
+  defp repo_opts(opts), do: Keyword.drop(opts, @repo_option_keys)
+  defp read_repo_opts(opts), do: Keyword.drop(opts, @read_repo_option_keys)
   defp transaction_opts(opts), do: Keyword.take(opts, @transaction_option_keys)
 
   defp schema_has_field?(schema, field) when is_atom(schema) do

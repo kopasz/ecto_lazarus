@@ -22,6 +22,9 @@ defmodule Lazarus.Repo do
       calls
     * a `prepare_query/3` callback that filters soft-deleted rows unless
       `with_deleted: true` is passed
+    * protection against raw SQL unless `allow_raw_sql: true` is passed
+    * protection against schema-less sources unless
+      `allow_schema_less_sources: true` is passed
     * composition with any Repo-defined `prepare_query/3`, with Lazarus running
       after the Repo callback and respecting options such as `with_deleted:
       true`
@@ -33,6 +36,8 @@ defmodule Lazarus.Repo do
       read-side filtering
     * `:bypass_tables` - schema-less table names that should keep ordinary
       `delete_all*` semantics and skip read-side raw-source filtering
+    * `:allow_raw_sql` - boolean controlling whether raw SQL fragments and
+      direct raw SQL calls are allowed by default for this Repo
 
   ## Example
 
@@ -46,7 +51,41 @@ defmodule Lazarus.Repo do
   is better read as API reference for repo-level behavior.
   """
 
-  defmacro __before_compile__(_env) do
+  alias Ecto.Adapters.SQL
+
+  defmacro __before_compile__(env) do
+    sql_call_wrappers =
+      [:query, :query!, :query_many, :query_many!]
+      |> Enum.filter(fn name -> Module.defines?(env.module, {name, 3}) end)
+      |> Enum.map(fn name ->
+        quote do
+          defoverridable [{unquote(name), 1}, {unquote(name), 2}, {unquote(name), 3}]
+
+          def unquote(name)(sql, params \\ [], opts \\ []) do
+            __lazarus_validate_raw_sql!(opts)
+            super(sql, params, __lazarus_sql_opts__(opts))
+          end
+        end
+      end)
+
+    raw_sql_stream_wrapper =
+      if Code.ensure_loaded?(SQL) do
+        quote do
+          def stream(sql, params, opts) do
+            __lazarus_validate_raw_sql!(opts)
+
+            unquote(SQL).stream(
+              get_dynamic_repo(),
+              sql,
+              params,
+              __lazarus_sql_opts__(opts)
+            )
+          end
+        end
+      else
+        []
+      end
+
     quote do
       defoverridable prepare_query: 3
 
@@ -55,6 +94,10 @@ defmodule Lazarus.Repo do
         {query, opts} = super(operation, query, opts)
         __lazarus_prepare_query__(operation, query, opts)
       end
+
+      unquote_splicing(sql_call_wrappers)
+
+      unquote(raw_sql_stream_wrapper)
     end
   end
 
@@ -62,6 +105,7 @@ defmodule Lazarus.Repo do
   defmacro __using__(opts \\ []) do
     bypass_tables = Keyword.get(opts, :bypass_tables, [])
     bypass_schemas = Keyword.get(opts, :bypass_schemas, [])
+    allow_raw_sql = Keyword.get(opts, :allow_raw_sql, false)
     deleted_at_field = Lazarus.Config.deleted_at_field()
 
     # credo:disable-for-next-line Credo.Check.Refactor.LongQuoteBlocks
@@ -70,6 +114,7 @@ defmodule Lazarus.Repo do
 
       @bypass_schemas unquote(bypass_schemas)
       @bypass_tables unquote(bypass_tables)
+      @allow_raw_sql unquote(allow_raw_sql)
 
       @bypassed_ecto_modules [
         Ecto.Association.Has,
@@ -166,6 +211,9 @@ defmodule Lazarus.Repo do
         * `:cascade_depth` - non-negative integer recursion cap for cascading
           (default: `10`; values less than or equal to `0` raise when
           cascading is enabled)
+        * `:allow_raw_sql` - boolean controlling whether fragments are allowed
+          in the bulk soft-delete query (accepted values: `true`, `false`;
+          default: repo config `:allow_raw_sql`, then `false`)
 
       ## Query Requirements
 
@@ -185,7 +233,7 @@ defmodule Lazarus.Repo do
           )
       """
       def soft_delete_all(queryable, opts \\ []) do
-        Lazarus.Runtime.soft_delete_all(__MODULE__, queryable, opts)
+        Lazarus.Runtime.soft_delete_all(__MODULE__, queryable, __lazarus_runtime_opts__(opts))
       end
 
       defoverridable delete: 1, delete: 2, delete!: 1, delete!: 2, delete_all: 1, delete_all: 2
@@ -412,8 +460,25 @@ defmodule Lazarus.Repo do
 
       defp __lazarus_read_filter_opts__(opts) do
         opts
+        |> Keyword.put_new(:allow_raw_sql, @allow_raw_sql)
         |> Keyword.put(:_lazarus_bypass_schemas, @bypass_schemas)
         |> Keyword.put(:_lazarus_bypass_tables, __lazarus_bypass_tables__())
+      end
+
+      defp __lazarus_validate_raw_sql!(opts) do
+        unless Keyword.get(opts, :allow_raw_sql, @allow_raw_sql) do
+          raise ArgumentError,
+                "raw SQL calls are not allowed by Lazarus because Lazarus cannot safely inspect arbitrary SQL. " <>
+                  "Use schema-aware Ecto queries, or pass allow_raw_sql: true to acknowledge the raw SQL."
+        end
+      end
+
+      defp __lazarus_sql_opts__(opts) do
+        Keyword.drop(opts, [:allow_raw_sql, :allow_schema_less_sources])
+      end
+
+      defp __lazarus_runtime_opts__(opts) do
+        Keyword.put_new(opts, :allow_raw_sql, @allow_raw_sql)
       end
 
       defp __lazarus_bypass_tables__ do

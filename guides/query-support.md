@@ -27,7 +27,7 @@ query =
   |> with_cte("visible_authors", as: ^cte)
 ```
 
-`unsupported raw source`
+`schema-less source`
 
 - A bare raw table string with no schema attached, such as `from(row in "authors")` or `join: row in "authors"`.
 
@@ -75,6 +75,11 @@ from(post in Post,
 That same `with_deleted: true` opt applies to schema-backed joined sources, not just query roots.
 
 For outer joins, Lazarus keeps the soft-delete predicate on the join itself, so outer-join semantics are preserved while soft-deleted joined rows stay hidden.
+
+`with_deleted: true` only controls row visibility. It does not allow query
+shapes Lazarus cannot inspect. Use `allow_raw_sql: true` for intentional raw
+SQL, or `allow_schema_less_sources: true` for intentional schema-less Ecto
+sources.
 
 ### What gets filtered recursively
 
@@ -222,8 +227,8 @@ from(row in "visible_authors",
 |> Repo.all()
 ```
 
-This is why derived raw sources are allowed on the read path while unsupported
-raw tables are not.
+This is why derived raw sources are allowed on the read path while schema-less
+tables are not.
 
 #### Combination queries
 
@@ -267,9 +272,9 @@ from(row in "visible_authors",
 |> Repo.all()
 ```
 
-### Unsupported raw sources
+### Schema-less Sources
 
-Unsupported raw roots and joins raise by default.
+Schema-less roots and joins raise by default.
 
 ```elixir
 from(row in "authors",
@@ -285,22 +290,26 @@ from(post in Post,
 |> Repo.all()
 ```
 
-The same rule applies to nested raw sources inside subqueries. If Lazarus is
-recursing through a query and encounters an unsupported raw source anywhere in
-that nested structure, the read raises unless you pass `with_deleted: true` or
-the source is configured as a repo-level bypass.
+The same rule applies to nested schema-less sources inside subqueries. If
+Lazarus is recursing through a query and encounters a schema-less source
+anywhere in that nested structure, the read raises unless you pass
+`allow_schema_less_sources: true` or the source is configured as a repo-level
+bypass.
 
 Use one of these instead:
 
 - switch to the schema: `from(author in Author)`
 - attach the schema explicitly: `from(author in {"authors", Author})`
-- bypass Lazarus intentionally: `Repo.all(query, with_deleted: true)`
+- acknowledge the schema-less source: `Repo.all(query, allow_schema_less_sources: true)`
 - configure a third-party source with
   [`bypass_schemas` or `bypass_tables`](repo-module-setup.md#bypassing-schemas-and-tables)
 
-`with_deleted: true` is the explicit per-query bypass. Repo-level bypasses are
-for third-party sources Lazarus should always leave alone. On bypassed raw
-roots and joins, Lazarus leaves the query alone and does not raise.
+`allow_schema_less_sources: true` is the explicit per-query opt-in for
+schema-less sources. It does not allow fragments or direct SQL calls.
+Repo-level bypasses are for third-party sources Lazarus should always leave
+alone. When a bypassed source is the query root, Lazarus leaves the whole Ecto
+query alone, including fragments. Bypassed schema-less joins are allowed, but a
+bypassed join does not make unrelated fragments in the rest of the query safe.
 
 Read more about repo-level bypasses in
 [Bypassing schemas and tables](repo-module-setup.md#bypassing-schemas-and-tables).
@@ -309,15 +318,59 @@ Read more about repo-level bypasses in
 from(row in "authors",
   select: field(row, :id)
 )
-|> Repo.all(with_deleted: true)
+|> Repo.all(allow_schema_less_sources: true)
 
 from(post in Post,
   join: row in "comments",
   on: field(row, :post_id) == post.id,
   select: {post.id, field(row, :id)}
 )
-|> Repo.all(with_deleted: true)
+|> Repo.all(allow_schema_less_sources: true)
 ```
+
+### Fragments and direct SQL
+
+Lazarus rejects Ecto fragments by default because it cannot safely inspect
+arbitrary SQL or attach soft-delete predicates inside SQL it does not
+understand.
+
+That includes fragments in query expressions, fragment-backed roots and joins,
+and fragment-backed CTE definitions.
+
+```elixir
+# Raise
+from(author in Author,
+  where: fragment("lower(?) = ?", author.name, ^name)
+)
+|> Repo.all()
+```
+
+Use schema-aware Ecto expressions when possible. If the raw SQL is intentional
+and you have no other options, pass `allow_raw_sql: true`.
+
+```elixir
+# Success
+from(author in Author,
+  where: fragment("lower(?) = ?", author.name, ^name)
+)
+|> Repo.all(allow_raw_sql: true)
+```
+
+Direct SQL calls through the Repo also require `allow_raw_sql: true`.
+
+```elixir
+Repo.query!("select * from authors", [], allow_raw_sql: true)
+Repo.stream("select * from authors", [], allow_raw_sql: true)
+```
+
+Repo-level `allow_raw_sql: true` is generally not recommended. It compromises
+safety by removing Lazarus' ability to nudge developers toward schema-aware
+Ecto patterns it can inspect, so it should only be used as a last resort when
+raw SQL restrictions are too disruptive and narrower per-call opts or a separate
+repo will not work. See [Overcoming Limitations](overcoming-limitations.md#raw-sql).
+
+Direct calls to `Ecto.Adapters.SQL.query/4` or
+`Ecto.Adapters.SQL.stream/4` bypass Lazarus entirely.
 
 ## Soft-delete Writes
 

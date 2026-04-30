@@ -146,6 +146,9 @@ defmodule Lazarus do
     * `:cascade_depth` - non-negative integer recursion cap for cascading
       (default: `10`; values less than or equal to `0` raise when cascading is
       enabled)
+    * `:allow_raw_sql` - boolean controlling whether fragments are allowed in
+      the bulk soft-delete query (accepted values: `true`, `false`; default:
+      `false`)
 
   ## Query Requirements
 
@@ -181,6 +184,7 @@ defmodule Lazarus do
 
     * a rewritten query when filtering is applied
     * the original query unchanged when `with_deleted: true` is passed
+      and the query shape is safe or explicitly allowed
     * non-query values unchanged
 
   ## Options
@@ -188,11 +192,18 @@ defmodule Lazarus do
     * `:with_deleted` - boolean controlling whether soft-delete filtering is
       bypassed for the whole query (accepted values: `true`, `false`; default:
       `false`)
+    * `:allow_raw_sql` - boolean controlling whether raw SQL fragments are
+      allowed (accepted values: `true`, `false`; default: `false`)
+    * `:allow_schema_less_sources` - boolean controlling whether schema-less
+      string table sources are allowed (accepted values: `true`, `false`;
+      default: `false`)
 
   ## Raises
 
-    * `ArgumentError` when filtering is active and the query contains
-      unsupported raw root or join sources
+    * `ArgumentError` when the query contains raw SQL fragments unless
+      `allow_raw_sql: true` is passed
+    * `ArgumentError` when the query contains schema-less root or join sources
+      unless `allow_schema_less_sources: true` is passed
 
   ## Examples
 
@@ -201,6 +212,8 @@ defmodule Lazarus do
 
       Lazarus.deep_filter_soft_deleted(query, [])
       Lazarus.deep_filter_soft_deleted(query, with_deleted: true)
+      Lazarus.deep_filter_soft_deleted(query, allow_raw_sql: true)
+      Lazarus.deep_filter_soft_deleted(query, allow_schema_less_sources: true)
 
   See the "Query Support" guide for the precise root, join, subquery, and CTE
   behaviors.

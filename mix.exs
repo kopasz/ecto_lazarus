@@ -25,7 +25,8 @@ defmodule Lazarus.MixProject do
           "guides/fetch-and-delete-apis.md",
           "guides/query-support.md",
           "guides/cascade-soft-deletes.md",
-          "guides/assoc-replace.md"
+          "guides/assoc-replace.md",
+          "guides/overcoming-limitations.md"
         ],
         groups_for_extras: [
           Overview: ["README.md"],
@@ -36,7 +37,8 @@ defmodule Lazarus.MixProject do
             "guides/fetch-and-delete-apis.md",
             "guides/query-support.md",
             "guides/cascade-soft-deletes.md",
-            "guides/assoc-replace.md"
+            "guides/assoc-replace.md",
+            "guides/overcoming-limitations.md"
           ]
         ],
         groups_for_modules: [

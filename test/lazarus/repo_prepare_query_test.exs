@@ -43,6 +43,17 @@ defmodule Lazarus.WithDeletedPrepareQueryRepo do
   end
 end
 
+defmodule Lazarus.RawSqlAllowedRepo do
+  @moduledoc false
+
+  use Ecto.Repo,
+    otp_app: :lazarus,
+    adapter: Ecto.Adapters.Postgres
+
+  use Lazarus,
+    allow_raw_sql: true
+end
+
 defmodule Lazarus.RepoPrepareQueryTest do
   use ExUnit.Case, async: true
 
@@ -53,7 +64,11 @@ defmodule Lazarus.RepoPrepareQueryTest do
   alias Lazarus.TestSchemas.TestAuthor
   alias Lazarus.TestSchemas.TestLocation
 
-  @repos [Lazarus.CustomPrepareQueryRepo, Lazarus.WithDeletedPrepareQueryRepo]
+  @repos [
+    Lazarus.CustomPrepareQueryRepo,
+    Lazarus.WithDeletedPrepareQueryRepo,
+    Lazarus.RawSqlAllowedRepo
+  ]
 
   setup_all do
     repo_config = Application.fetch_env!(:lazarus, Lazarus.TestRepo)
@@ -164,5 +179,103 @@ defmodule Lazarus.RepoPrepareQueryTest do
 
     assert %TestAuthor{id: id, deleted_at: %DateTime{}} = repo.get(TestAuthor, record.id)
     assert id == record.id
+  end
+
+  test "repo-level allow_raw_sql allows fragments and direct SQL by default" do
+    repo = Lazarus.RawSqlAllowedRepo
+
+    account =
+      %TestAccount{}
+      |> Ecto.Changeset.change(%{
+        name: "repo-level raw SQL",
+        email: "repo-level-raw-sql@example.com",
+        deleted_at: nil
+      })
+      |> repo.insert!()
+
+    query =
+      from(account in TestAccount,
+        where: fragment("? = ?", account.id, ^account.id),
+        select: account.id
+      )
+
+    assert repo.all(query) == [account.id]
+    assert %{rows: [[42]]} = repo.query!("SELECT $1::integer", [42])
+  end
+
+  test "per-call allow_raw_sql false overrides repo-level allow_raw_sql" do
+    repo = Lazarus.RawSqlAllowedRepo
+
+    account =
+      %TestAccount{}
+      |> Ecto.Changeset.change(%{
+        name: "override raw SQL",
+        email: "override-raw-sql@example.com",
+        deleted_at: nil
+      })
+      |> repo.insert!()
+
+    query =
+      from(account in TestAccount,
+        where: fragment("? = ?", account.id, ^account.id),
+        select: account.id
+      )
+
+    assert_raise ArgumentError, ~r/unsafe query fragments are not allowed/, fn ->
+      repo.all(query, allow_raw_sql: false)
+    end
+
+    assert_raise ArgumentError, ~r/raw SQL calls are not allowed/, fn ->
+      repo.query!("SELECT $1::integer", [42], allow_raw_sql: false)
+    end
+  end
+
+  test "repo-level allow_raw_sql does not allow schema-less sources" do
+    repo = Lazarus.RawSqlAllowedRepo
+
+    account =
+      %TestAccount{}
+      |> Ecto.Changeset.change(%{
+        name: "schema-less source",
+        email: "schema-less-source@example.com",
+        deleted_at: nil
+      })
+      |> repo.insert!()
+
+    query =
+      from(row in "test_accounts",
+        where: field(row, :id) == ^account.id,
+        select: field(row, :id)
+      )
+
+    assert_raise ArgumentError, ~r/schema-less sources like "test_accounts"/, fn ->
+      repo.all(query)
+    end
+
+    assert repo.all(query, allow_schema_less_sources: true) == [account.id]
+  end
+
+  test "repo-level allow_raw_sql applies to bulk soft-delete fragments" do
+    repo = Lazarus.RawSqlAllowedRepo
+
+    account =
+      %TestAccount{}
+      |> Ecto.Changeset.change(%{
+        name: "repo-level raw SQL soft delete",
+        email: "repo-level-raw-sql-soft-delete@example.com",
+        deleted_at: nil
+      })
+      |> repo.insert!()
+
+    query =
+      from(account in TestAccount,
+        where: fragment("? = ?", account.id, ^account.id)
+      )
+
+    assert repo.soft_delete_all(query, cascade: false) == {1, nil}
+    assert repo.get(TestAccount, account.id) == nil
+
+    assert %TestAccount{deleted_at: %DateTime{}} =
+             repo.get(TestAccount, account.id, with_deleted: true)
   end
 end

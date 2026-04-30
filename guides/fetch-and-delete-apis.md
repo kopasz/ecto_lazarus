@@ -55,7 +55,11 @@ account =
   |> Repo.preload([posts: [:comments]], with_deleted: true)
 ```
 
-Joined schema-backed sources follow the same `with_deleted` behavior as query roots. Unsupported raw (table names) roots and joins are not filtered automatically; they raise by default. Use `with_deleted: true` for an explicit per-query bypass, or [repo-level `bypass_schemas` / `bypass_tables`](repo-module-setup.md#bypassing-schemas-and-tables) for third-party sources Lazarus should leave alone.
+Joined schema-backed sources follow the same `with_deleted` behavior as query roots. This means, with `with_deleted: false`, Lazarus will recurse into supported deeper queries to exclude soft-deleted records. Otherwise, if `with_deleted: true`, results of the root and joined queries will include soft-delete records, essentially disabling any Lazarus filters.
+
+Schema-less roots and joins raise by default unless you pass `allow_schema_less_sources: true`. Raw fragments and direct SQL calls raise by default unless you pass `allow_raw_sql: true`.
+
+Use [repo-level `bypass_schemas` / `bypass_tables`](repo-module-setup.md#bypassing-schemas-and-tables) for third-party sources Lazarus should always leave alone. Repo-level bypasses apply to configured schema and table sources; when a bypassed source is the query root, Lazarus leaves that Ecto query alone, including fragments. They do not allow direct SQL calls.
 
 See [Query Support](query-support.md) for the full query-shape rules.
 

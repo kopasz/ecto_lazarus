@@ -14,13 +14,17 @@ Soft deletion is one of those patterns that looks simple until a team has to liv
 - Reads (`Repo.get/2`, `Repo.all/1`, etc.) skip soft-deleted rows by default. To include soft-deleted rows, `with_deleted: true` option can be passed
 - Soft deletes cascade associations where relationships define `on_delete: :delete_all` behaviour
 - Automatic soft-delete for delete-triggering Ecto association replacement flows such as `on_replace: :delete` and `on_replace: :delete_if_exists`
-- Schema and migration helpers
+- `timestamps()`-like schema and migration helpers
 
 ## Limitations / Considerations
 
 Lazarus revolves around schemas and heavily depends on schema completeness. This means:
-- Database relationships must be reflected in schemas, as well as their `ON DELETE` options (for cascading to work properly) (learn more from [Cascade Soft-Deletes](guides/cascade-soft-deletes.md) guide)
-- Soft-delete paths only work with schema-aware queries. Queries with raw table names are not supported (learn more from [Query Support](guides/query-support.md) guide)
+- Lazarus cannot safely inspect arbitrary SQL. Raw SQL fragments and direct SQL calls raise by default; pass `allow_raw_sql: true` only when you intentionally accept that Lazarus cannot inspect that SQL.
+- For soft-delete cascading to work properly, database relationships must be reflected in schemas, as well as their `ON DELETE` options (learn more from [Cascade Soft-Deletes](guides/cascade-soft-deletes.md) guide)
+- Soft-delete write paths require schema-aware query roots. Queries with raw table names are not supported for soft-delete writes (learn more from [Query Support](guides/query-support.md) guide)
+- On reads, schema-less Ecto sources such as `from(row in "posts")` raise by default because Lazarus cannot attach schema-aware soft-delete filters. Prefer schemas, `{"posts", Post}`, or pass `allow_schema_less_sources: true` for an intentional one-off. For third-party library tables, use repo-level source bypasses where possible.
+
+See [Overcoming Limitations](guides/overcoming-limitations.md) for the full list of limitations and escape hatches.
 
 ## Installation
 
