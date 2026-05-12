@@ -117,12 +117,23 @@ defmodule Lazarus.RepoPrepareQueryTest do
     assert prepared_query.wheres == []
   end
 
-  test "non-read operations do not receive Lazarus filtering" do
-    query = from(author in TestAuthor)
+  test "update_all receives Lazarus filtering after repo-defined prepare_query" do
+    query = from(account in TestAccount)
 
     {prepared_query, opts} = Lazarus.CustomPrepareQueryRepo.prepare_query(:update_all, query, [])
 
+    where_expressions = Enum.map(prepared_query.wheres, &Macro.to_string(&1.expr))
+
     assert opts[:user_prepare_query_operation] == :update_all
+    assert where_expressions == ["is_nil(&0.deleted_at())"]
+  end
+
+  test "non-update write operations do not receive Lazarus filtering" do
+    query = from(account in TestAccount)
+
+    {prepared_query, opts} = Lazarus.CustomPrepareQueryRepo.prepare_query(:delete_all, query, [])
+
+    assert opts[:user_prepare_query_operation] == :delete_all
     assert prepared_query.wheres == []
   end
 

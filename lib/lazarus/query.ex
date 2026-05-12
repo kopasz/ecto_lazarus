@@ -1,6 +1,7 @@
 defmodule Lazarus.Query do
   @moduledoc """
-  Lower-level query helper used to filter soft-deleted rows from reads.
+  Lower-level query helper used to filter soft-deleted rows from reads and
+  `Repo.update_all/3`.
 
   Most applications will not call this module directly. The same behavior is
   normally reached through `use Lazarus` or `Lazarus.deep_filter_soft_deleted/2`.
@@ -15,7 +16,7 @@ defmodule Lazarus.Query do
   alias Lazarus.Config
 
   @doc """
-  Recursively applies soft-delete filtering to a query unless
+  Recursively applies read-side soft-delete filtering to a query unless
   `with_deleted: true` is given. Raw SQL fragments raise unless
   `allow_raw_sql: true` is given. Schema-less sources raise unless
   `allow_schema_less_sources: true` is given.
@@ -23,6 +24,29 @@ defmodule Lazarus.Query do
   Non-query values are returned unchanged.
   """
   def deep_filter_soft_deleted(%Ecto.Query{} = query, opts) do
+    filter_soft_deleted(query, opts, :read)
+  end
+
+  def deep_filter_soft_deleted(other, _opts), do: other
+
+  @doc false
+  def filter_update_soft_deleted(%Ecto.Query{} = query, opts) do
+    filter_soft_deleted(query, opts, :update_all)
+  end
+
+  def filter_update_soft_deleted(other, _opts), do: other
+
+  @doc false
+  def active_pk_query(schema, data) do
+    schema.__schema__(:primary_key)
+    |> Enum.reduce(from(row in schema), fn pk_field, query ->
+      pk_value = Map.fetch!(data, pk_field)
+      where(query, [row], field(row, ^pk_field) == ^pk_value)
+    end)
+    |> where([row], is_nil(field(row, ^deleted_at_field())))
+  end
+
+  defp filter_soft_deleted(%Ecto.Query{} = query, opts, operation) do
     opts = with_derived_raw_sources(opts, query)
 
     if bypassed_root_source?(query, opts) do
@@ -30,6 +54,7 @@ defmodule Lazarus.Query do
     else
       query
       |> reject_unsafe_query!(opts)
+      |> reject_unsafe_update_root!(operation, opts)
       |> filter_root_source(opts)
       |> filter_join_sources(opts)
       |> recurse_from_subquery(opts)
@@ -39,13 +64,12 @@ defmodule Lazarus.Query do
       |> recurse_expr_list(:havings, opts)
       |> recurse_expr_list(:order_bys, opts)
       |> recurse_expr_list(:group_bys, opts)
+      |> recurse_expr_list(:updates, opts)
       |> recurse_windows(opts)
       |> recurse_with_ctes(opts)
       |> recurse_combination_queries(opts)
     end
   end
-
-  def deep_filter_soft_deleted(other, _opts), do: other
 
   @doc false
   def reject_unsafe_query!(%Ecto.Query{} = query, opts) do
@@ -61,6 +85,21 @@ defmodule Lazarus.Query do
   end
 
   def reject_unsafe_query!(other, _opts), do: other
+
+  defp reject_unsafe_update_root!(
+         %Ecto.Query{from: %{source: {table, nil}}} = query,
+         :update_all,
+         opts
+       )
+       when is_binary(table) do
+    if allow_schema_less_sources?(opts) do
+      query
+    else
+      raise_unsupported_update_source!(table)
+    end
+  end
+
+  defp reject_unsafe_update_root!(query, _operation, _opts), do: query
 
   # Matches schema-less root sources like:
   #   from(row in "authors")
@@ -286,6 +325,7 @@ defmodule Lazarus.Query do
       expr_container_has_fragment?(query.distinct) or
       expr_container_has_fragment?(query.limit) or
       expr_container_has_fragment?(query.offset) or
+      Enum.any?(query.updates, &expr_container_has_fragment?/1) or
       Enum.any?(query.wheres, &expr_container_has_fragment?/1) or
       Enum.any?(query.havings, &expr_container_has_fragment?/1) or
       Enum.any?(query.order_bys, &expr_container_has_fragment?/1) or
@@ -451,6 +491,13 @@ defmodule Lazarus.Query do
             "Use a schema-aware source such as MyApp.Schema or " <>
             "{#{inspect(table)}, MyApp.Schema}, pass allow_schema_less_sources: true to acknowledge the schema-less source, " <>
             "or configure repo-level source bypasses for trusted third-party sources."
+  end
+
+  defp raise_unsupported_update_source!(table) do
+    raise ArgumentError,
+          "update_all/3 requires a schema-aware source (MyApp.Schema or {#{inspect(table)}, MyApp.Schema}), " <>
+            "got schema-less source #{inspect(table)}. Pass allow_schema_less_sources: true to acknowledge the schema-less source, " <>
+            "or configure a repo-level bypass for trusted third-party sources."
   end
 
   defp schema_has_deleted_at?(schema), do: schema_has_field?(schema, deleted_at_field())

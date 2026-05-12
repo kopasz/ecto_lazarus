@@ -8,11 +8,15 @@ defmodule Lazarus.Repo do
 
   The functions documented below are injected into your Repo module when you
   call `use Lazarus`. In other words, this module is the reference for the
-  `Repo.soft_delete*` and `Repo.hard_delete*` APIs, even though those
-  functions ultimately live on your own Repo module.
+  `Repo.update*` behavior that skips soft-deleted rows plus the
+  `Repo.soft_delete*` and `Repo.hard_delete*` APIs, even though those functions
+  ultimately live on your own Repo module.
 
   ## What `use Lazarus` adds to a Repo
 
+    * `Repo.update*`, loaded `Repo.insert_or_update*`, and `Repo.update_all/3`
+      behavior that skips soft-deleted rows unless `with_deleted: true` is
+      passed
     * `Repo.soft_delete/2` and `Repo.soft_delete!/2` for single-row soft
       deletes
     * `Repo.soft_delete_all/2` for bulk soft deletes
@@ -20,8 +24,8 @@ defmodule Lazarus.Repo do
       `Repo.hard_delete_all/2` as explicit hard-delete escape hatches
     * protection against accidental `Repo.delete*` and `Repo.delete_all*`
       calls
-    * a `prepare_query/3` callback that filters soft-deleted rows unless
-      `with_deleted: true` is passed
+    * a `prepare_query/3` callback that filters soft-deleted rows from reads
+      and bulk updates unless `with_deleted: true` is passed
     * protection against raw SQL unless `allow_raw_sql: true` is passed
     * protection against schema-less sources unless
       `allow_schema_less_sources: true` is passed
@@ -31,11 +35,12 @@ defmodule Lazarus.Repo do
 
   ## `use` options
 
-    * `:bypass_schemas` - schemas that should keep ordinary `delete*`
-      semantics, allow `delete_all*` against their source tables, and skip
-      read-side filtering
+    * `:bypass_schemas` - schemas that should keep ordinary `update*`,
+      `delete*`, `update_all`, and `delete_all*` behavior, and skip read and
+      update filtering
     * `:bypass_tables` - schema-less table names that should keep ordinary
-      `delete_all*` semantics and skip read-side raw-source filtering
+      `update_all` and `delete_all*` behavior and skip read and update
+      raw-source filtering
     * `:allow_raw_sql` - boolean controlling whether raw SQL fragments and
       direct raw SQL calls are allowed by default for this Repo
 
@@ -46,9 +51,10 @@ defmodule Lazarus.Repo do
         use Lazarus
       end
 
-  Most users will want the README plus the "Repo Module Setup", "Cascade
-  Soft-Deletes", and "Assoc Replace" guides for end-to-end usage. This module
-  is better read as API reference for repo-level behavior.
+  Most users will want the README plus the "Repo Module Setup", "Fetch,
+  Update, and Delete APIs", "Query Support", "Cascade Soft-Deletes", and
+  "Assoc Replace" guides for end-to-end usage. This module is better read as
+  API reference for repo-level behavior.
   """
 
   alias Ecto.Adapters.SQL
@@ -214,14 +220,20 @@ defmodule Lazarus.Repo do
         * `:allow_raw_sql` - boolean controlling whether fragments are allowed
           in the bulk soft-delete query (accepted values: `true`, `false`;
           default: repo config `:allow_raw_sql`, then `false`)
+        * `:allow_schema_less_sources` - boolean controlling whether
+          schema-less joins and nested sources are allowed in the bulk
+          soft-delete query (accepted values: `true`, `false`; default:
+          `false`). The root source must still be schema-aware.
 
       ## Query Requirements
 
         * the query root must be schema-aware, such as `Post` or
           `{"posts", Post}`
-        * raw table roots such as `from(row in "posts")` are not supported
+        * schema-less roots such as `from(row in "posts")` are not supported
         * subquery roots such as `from(row in subquery(...))` are not
           supported
+        * schema-less joins and nested schema-less sources require
+          `allow_schema_less_sources: true`
 
       ## Examples
 
@@ -234,6 +246,117 @@ defmodule Lazarus.Repo do
       """
       def soft_delete_all(queryable, opts \\ []) do
         Lazarus.Runtime.soft_delete_all(__MODULE__, queryable, __lazarus_runtime_opts__(opts))
+      end
+
+      defoverridable update: 1,
+                     update: 2,
+                     update!: 1,
+                     update!: 2,
+                     insert_or_update: 1,
+                     insert_or_update: 2,
+                     insert_or_update!: 1,
+                     insert_or_update!: 2
+
+      @doc """
+      Updates a changeset while skipping Lazarus soft-deleted rows by default.
+
+      For schemas that include Lazarus soft-delete fields, changed updates only
+      affect active rows by default. If the loaded row is already soft-deleted,
+      Lazarus treats the update as stale before `prepare_changes/2` callbacks
+      run.
+
+      Pass `with_deleted: true` to intentionally update a soft-deleted row.
+      Schemas without Lazarus soft-delete fields and bypassed schemas keep
+      Ecto update behavior.
+
+      ## Options
+
+      Accepts the same options as `Ecto.Repo.update/2`. Lazarus also consumes
+      `:with_deleted` to opt into updating soft-deleted rows. Ecto stale
+      options such as `:stale_error_field`, `:stale_error_message`, and
+      `:allow_stale` continue to apply.
+
+      ## Examples
+
+          {:ok, post} =
+            post
+            |> Ecto.Changeset.change(title: "Updated")
+            |> Repo.update()
+
+          {:ok, post} =
+            post
+            |> Ecto.Changeset.change(title: "Administrative correction")
+            |> Repo.update(with_deleted: true)
+      """
+      @impl true
+      def update(struct_or_changeset, opts \\ []) do
+        case __lazarus_guard_update_changeset__(struct_or_changeset, opts) do
+          {:update, changeset} ->
+            super(changeset, __lazarus_schema_write_opts__(opts))
+
+          {:stale, changeset} ->
+            __lazarus_stale_update__(changeset, opts)
+        end
+      end
+
+      @doc """
+      Updates a changeset and raises on failure.
+
+      This is the raising variant of `update/2`; it applies the same Lazarus
+      soft-delete update behavior and accepts the same options.
+      """
+      @impl true
+      def update!(struct_or_changeset, opts \\ []) do
+        case update(struct_or_changeset, opts) do
+          {:ok, struct} ->
+            struct
+
+          {:error, %Ecto.Changeset{} = changeset} ->
+            raise Ecto.InvalidChangesetError, action: :update, changeset: changeset
+        end
+      end
+
+      @doc """
+      Inserts or updates a changeset.
+
+      Built changesets keep ordinary insert behavior. Loaded changesets use the
+      same update behavior as `update/2`, so soft-deleted rows are not
+      changed unless `with_deleted: true` is passed.
+
+      ## Options
+
+      Accepts the same options as `Ecto.Repo.insert_or_update/2`. Lazarus also
+      consumes `:with_deleted` for the loaded update side.
+      """
+      @impl true
+      def insert_or_update(changeset, opts \\ []) do
+        case __lazarus_insert_or_update_state__(changeset) do
+          :loaded ->
+            update(changeset, opts)
+
+          _other ->
+            super(changeset, __lazarus_schema_write_opts__(opts))
+        end
+      end
+
+      @doc """
+      Inserts or updates a changeset and raises on failure.
+
+      This is the raising variant of `insert_or_update/2`; built changesets
+      insert normally and loaded changesets use the update path that skips
+      soft-deleted rows.
+      """
+      @impl true
+      def insert_or_update!(changeset, opts \\ []) do
+        case insert_or_update(changeset, opts) do
+          {:ok, struct} ->
+            struct
+
+          {:error, %Ecto.Changeset{} = changeset} ->
+            raise Ecto.InvalidChangesetError,
+              action: changeset.action || :insert_or_update,
+              changeset: changeset
+        end
       end
 
       defoverridable delete: 1, delete: 2, delete!: 1, delete!: 2, delete_all: 1, delete_all: 2
@@ -406,7 +529,8 @@ defmodule Lazarus.Repo do
       ## Query Support
 
       Hard delete is the explicit escape hatch, so it remains available for
-      schema-backed queries and raw-table queries that Ecto can delete from.
+      schema-backed queries and schema-less table queries that Ecto can delete
+      from.
 
       ## Examples
 
@@ -427,12 +551,145 @@ defmodule Lazarus.Repo do
                 Lazarus.Query.deep_filter_soft_deleted(query, __lazarus_read_filter_opts__(opts))
               end
 
+            :update_all ->
+              Lazarus.Query.filter_update_soft_deleted(query, __lazarus_write_filter_opts__(opts))
+
             _other ->
               query
           end
 
         {query, opts}
       end
+
+      defp __lazarus_guard_update_changeset__(%Ecto.Changeset{} = changeset, opts) do
+        cond do
+          Keyword.get(opts, :with_deleted, false) ->
+            {:update, changeset}
+
+          __bypass_soft_delete__(changeset) ->
+            {:update, changeset}
+
+          not __supports_soft_delete__(changeset) ->
+            {:update, changeset}
+
+          not changeset.valid? ->
+            {:update, changeset}
+
+          not __lazarus_update_attempt?(changeset, opts) ->
+            {:update, changeset}
+
+          __lazarus_soft_deleted_data?(changeset.data) ->
+            {:stale, changeset}
+
+          not __lazarus_active_update_target?(changeset, opts) ->
+            {:stale, changeset}
+
+          true ->
+            {:update, changeset}
+        end
+      end
+
+      defp __lazarus_guard_update_changeset__(struct_or_changeset, _opts) do
+        {:update, struct_or_changeset}
+      end
+
+      defp __lazarus_update_attempt?(changeset, opts) do
+        changeset.changes != %{} or Keyword.get(opts, :force, false)
+      end
+
+      defp __lazarus_soft_deleted_data?(data) do
+        Map.get(data, unquote(deleted_at_field)) != nil
+      end
+
+      defp __lazarus_active_update_target?(
+             %Ecto.Changeset{data: %{__struct__: schema} = data},
+             opts
+           ) do
+        pk_fields = schema.__schema__(:primary_key)
+
+        if pk_fields == [] or Enum.any?(pk_fields, &(Map.get(data, &1) == nil)) do
+          true
+        else
+          exists?(
+            Lazarus.Query.active_pk_query(schema, data),
+            __lazarus_update_guard_read_opts__(opts, data)
+          )
+        end
+      end
+
+      defp __lazarus_active_update_target?(_changeset, _opts), do: true
+
+      defp __lazarus_update_guard_read_opts__(opts, data) do
+        opts
+        |> Keyword.take([:prefix, :timeout, :log, :telemetry_event, :telemetry_options])
+        |> __lazarus_put_struct_prefix__(data)
+        |> Keyword.put(:with_deleted, true)
+      end
+
+      defp __lazarus_stale_update__(changeset, opts) do
+        changeset =
+          __lazarus_put_repo_and_action__(changeset, :update, __lazarus_schema_write_opts__(opts))
+
+        if Keyword.get(opts, :allow_stale, false) do
+          {:ok, Ecto.Changeset.apply_changes(changeset)}
+        else
+          case Keyword.fetch(opts, :stale_error_field) do
+            {:ok, stale_error_field} when is_atom(stale_error_field) ->
+              stale_message = Keyword.get(opts, :stale_error_message, "is stale")
+
+              {:error,
+               Ecto.Changeset.add_error(changeset, stale_error_field, stale_message, stale: true)}
+
+            _other ->
+              raise Ecto.StaleEntryError, changeset: changeset, action: :update
+          end
+        end
+      end
+
+      defp __lazarus_put_repo_and_action__(
+             %{action: :ignore, valid?: valid?} = changeset,
+             action,
+             opts
+           ) do
+        if valid? do
+          raise ArgumentError,
+                "a valid changeset with action :ignore was given to " <>
+                  "#{inspect(__MODULE__)}.#{action}/2. Changesets can only be ignored " <>
+                  "in a repository action if they are also invalid"
+        else
+          %{changeset | action: action, repo: __MODULE__, repo_opts: opts}
+        end
+      end
+
+      defp __lazarus_put_repo_and_action__(%{action: given}, action, _opts)
+           when given != nil and given != action do
+        raise ArgumentError,
+              "a changeset with action #{inspect(given)} was given to " <>
+                "#{inspect(__MODULE__)}.#{action}/2"
+      end
+
+      defp __lazarus_put_repo_and_action__(changeset, action, opts) do
+        %{changeset | action: action, repo: __MODULE__, repo_opts: opts}
+      end
+
+      defp __lazarus_insert_or_update_state__(%Ecto.Changeset{
+             data: %{__meta__: %{state: state}}
+           }) do
+        state
+      end
+
+      defp __lazarus_insert_or_update_state__(_other), do: :unknown
+
+      defp __lazarus_put_struct_prefix__(opts, %{__meta__: %{prefix: prefix}})
+           when not is_nil(prefix) do
+        if Keyword.has_key?(opts, :prefix) do
+          opts
+        else
+          Keyword.put(opts, :prefix, prefix)
+        end
+      end
+
+      defp __lazarus_put_struct_prefix__(opts, _struct), do: opts
 
       defp __bypass_soft_delete__(%Ecto.Query{from: %{source: {table, schema}}})
            when is_binary(table) do
@@ -465,6 +722,8 @@ defmodule Lazarus.Repo do
         |> Keyword.put(:_lazarus_bypass_tables, __lazarus_bypass_tables__())
       end
 
+      defp __lazarus_write_filter_opts__(opts), do: __lazarus_read_filter_opts__(opts)
+
       defp __lazarus_validate_raw_sql!(opts) do
         unless Keyword.get(opts, :allow_raw_sql, @allow_raw_sql) do
           raise ArgumentError,
@@ -475,6 +734,10 @@ defmodule Lazarus.Repo do
 
       defp __lazarus_sql_opts__(opts) do
         Keyword.drop(opts, [:allow_raw_sql, :allow_schema_less_sources])
+      end
+
+      defp __lazarus_schema_write_opts__(opts) do
+        Keyword.drop(opts, [:with_deleted, :allow_raw_sql, :allow_schema_less_sources])
       end
 
       defp __lazarus_runtime_opts__(opts) do

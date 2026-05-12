@@ -5,11 +5,15 @@ defmodule Lazarus do
   Most applications interact with Lazarus in two layers:
 
     * `use Lazarus` in a Repo module to inject `Repo.soft_delete*`,
-      `Repo.hard_delete*`, and read-side filtering
+      `Repo.hard_delete*`, read-side filtering, and update behavior that skips
+      soft-deleted rows
     * call the functions in this module when you want the same soft-delete
       behavior while passing the Repo module explicitly
 
   This module is the repo-explicit API for Lazarus's soft-delete helpers.
+  Updates use Ecto Repo functions; `use Lazarus` makes `Repo.update*`, loaded
+  `Repo.insert_or_update*`, and `Repo.update_all/3` skip soft-deleted rows by
+  default.
   `Lazarus.Repo` documents the functions injected into a Repo by `use
   Lazarus`.
 
@@ -149,12 +153,18 @@ defmodule Lazarus do
     * `:allow_raw_sql` - boolean controlling whether fragments are allowed in
       the bulk soft-delete query (accepted values: `true`, `false`; default:
       `false`)
+    * `:allow_schema_less_sources` - boolean controlling whether schema-less
+      joins and nested sources are allowed in the bulk soft-delete query
+      (accepted values: `true`, `false`; default: `false`). The root source
+      must still be schema-aware.
 
   ## Query Requirements
 
     * the query root must be schema-aware, such as `Post` or `{"posts", Post}`
-    * raw table roots such as `from(row in "posts")` are not supported
+    * schema-less roots such as `from(row in "posts")` are not supported
     * subquery roots such as `from(row in subquery(...))` are not supported
+    * schema-less joins and nested schema-less sources require
+      `allow_schema_less_sources: true`
 
   See the "Query Support" guide for the full set of supported query shapes.
 
@@ -178,7 +188,8 @@ defmodule Lazarus do
   query.
 
   This is the same query-rewriting step injected into Repos that `use
-  Lazarus`.
+  Lazarus` for reads. `Repo.update_all/3` uses the same recursive filtering
+  internally.
 
   ## Returns
 

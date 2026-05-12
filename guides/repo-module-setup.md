@@ -15,7 +15,7 @@ That does three things:
 
 - Blocks direct `Repo.delete*` and `Repo.delete_all*` calls unless the schema or table is bypassed
 - Adds explicit `Repo.soft_delete*` and `Repo.hard_delete*` functions
-- Filters soft-deleted rows out of normal reads by default
+- Hides soft-deleted rows from normal reads and skips them in updates by default
 
 ## Allowing raw SQL by default
 
@@ -42,7 +42,11 @@ repo will not work.
 
 If your repo absolutely NEEDS to leave specific schemas/tables alone, you can whitelist schema modules and table names by passing in a list of schemas as `bypass_schemas` and a list of table names as `bypass_tables`.
 
-Bypassed sources keep ordinary `delete` and `delete_all` behavior and are also left alone by Lazarus read filtering. These options were designed with third party modules/libraries in mind that run queries and deletes on your repo (e.g. when Oban reads from or deletes jobs from `oban_jobs` table).
+Bypassed sources are left alone by Lazarus. Reads, updates, and deletes against
+them use ordinary Ecto behavior including `Repo.delete`, and `Repo.delete_all`
+where those operations apply. These options were designed with third party
+modules/libraries in mind that run queries, updates, and deletes on your repo
+(e.g. when Oban reads from, updates, or deletes jobs from the `oban_jobs` table).
 
 When a bypassed source is the root of an Ecto query, Lazarus leaves that query
 alone, including fragments inside it. A bypassed join source is allowed, but it
@@ -69,11 +73,21 @@ If your database has a table and no schema for it, you can bypass it by name, e.
 If you have a schema for your table, and you decide to only bypass the table name and not the schema module itself (for whatever reason), you might end up with some inconsistent bypass results:
 
 ```elixir
-# Success (queries)
+# Success (query operations)
+Repo.update_all(
+  from(t in SessionToken, where: t.expires_at < ^DateTime.utc_now()),
+  set: [expired: true]
+)
+
+Repo.update_all(
+  from(t in "session_tokens", where: field(t, :expires_at) < ^DateTime.utc_now()),
+  set: [expired: true]
+)
+
 Repo.delete_all(from t in SessionToken, where: t.expires_at < ^DateTime.utc_now())
 Repo.delete_all(from t in "session_tokens", where: field(t, :expires_at) < ^DateTime.utc_now())
 
-# Error (schemas, changesets)
+# Raises (schemas, changesets)
 Repo.delete(session_token)
 Repo.delete(session_token_changeset)
 Repo.delete_all(SessionToken)

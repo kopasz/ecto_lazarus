@@ -1,6 +1,9 @@
 # Query Support
 
-Lazarus applies soft-delete behavior automatically only when it can interpret a query source safely. This guide explains which query source shapes are supported, which ones are not, and what happens for reads, soft deletes, and hard deletes.
+Lazarus applies soft-delete behavior automatically only when it can interpret a
+query source safely. This guide explains which query source shapes are
+supported, which ones are not, and what happens for reads, updates, soft
+deletes, and hard deletes.
 
 ## Terminology
 
@@ -91,6 +94,7 @@ That includes:
 
 - joined subqueries
 - `where` clauses such as `exists(...)` and `not exists(...)`
+- `update` expressions in `Repo.update_all/3`
 - `select` expressions
 - `order_by` expressions
 - `group_by` expressions
@@ -101,7 +105,7 @@ That includes:
 - combination queries such as `union_all`
 
 The same `with_deleted: true` opt disables all of that recursive filtering for
-the whole read.
+the whole reads and updates, which means soft-deleted records will be included.
 
 #### \`where\` / \`exists(...)\`
 
@@ -372,9 +376,156 @@ repo will not work. See [Overcoming Limitations](overcoming-limitations.md#raw-s
 Direct calls to `Ecto.Adapters.SQL.query/4` or
 `Ecto.Adapters.SQL.stream/4` bypass Lazarus entirely.
 
-## Soft-delete Writes
+## Updates
 
-Soft-delete writes fail unless the root source is schema-aware.
+For schemas that use `soft_deletes()`, Lazarus changes update behavior in one
+specific way: soft-deleted rows are not modified by default. Active rows still
+go through Ecto's normal update flow.
+
+### Single-row updates
+
+`Repo.update/2`, `Repo.update!/2`, loaded `Repo.insert_or_update/2`, and loaded
+`Repo.insert_or_update!/2` treat changed soft-deleted changesets as stale unless
+you pass `with_deleted: true`.
+
+```elixir
+# Suppose this post has already been soft-deleted.
+post =
+  Repo.get!(Post, id, with_deleted: true)
+  |> Ecto.Changeset.change(title: "Updated title")
+
+# Raises Ecto.StaleEntryError by default, or returns a stale changeset
+# when stale_error_field is configured.
+Repo.update(post)
+```
+
+To intentionally update that soft-deleted post:
+
+```elixir
+Repo.update(post, with_deleted: true)
+```
+
+Invalid changesets, unchanged non-forced changesets, schemas without Lazarus
+soft-delete fields, and bypassed schemas keep default Ecto behavior.
+
+### Multi-row (bulk) updates
+
+Schema-aware `Repo.update_all/3` roots and joins skip soft-deleted rows by
+default. Suppose an author has two active posts and one soft-deleted post:
+
+```elixir
+{2, nil} =
+  from(post in Post, where: post.author_id == ^author_id)
+  |> Repo.update_all(set: [status: "archived"])
+
+{2, nil} =
+  from(post in {"posts", Post}, where: post.author_id == ^author_id)
+  |> Repo.update_all(set: [status: "archived"])
+```
+
+Only the two active posts are updated. To update all three matching posts,
+including the soft-deleted one, pass `with_deleted: true`:
+
+```elixir
+{3, nil} =
+  from(post in Post, where: post.author_id == ^author_id)
+  |> Repo.update_all([set: [status: "archived"]], with_deleted: true)
+```
+
+### Single-row and bulk inserts
+
+Built `Repo.insert_or_update/2` changesets still insert normally because there
+is no existing row to protect:
+
+```elixir
+%Post{}
+|> Ecto.Changeset.change(title: "New post")
+|> Repo.insert_or_update()
+```
+
+### Bulk update recursion
+
+Bulk updates use the
+[same recursive filtering model as reads](#what-gets-filtered-recursively).
+Lazarus filters schema-aware joins, subqueries, CTE definitions, `where`
+expressions, selected return values, and Ecto `update` expressions.
+
+Suppose one post has an active comment and another post has only soft-deleted
+comments:
+
+```elixir
+active_comment_exists =
+  from(comment in Comment,
+    where: comment.post_id == parent_as(:post).id,
+    select: 1
+  )
+
+from(post in Post,
+  as: :post,
+  where: exists(active_comment_exists)
+)
+|> Repo.update_all(set: [status: "has_comments"])
+```
+
+Only the post with an active comment is updated. Passing `with_deleted: true`
+also lets the post with only soft-deleted comments match.
+
+### Schema-less update targets
+
+Schema-less update targets raise by default because Lazarus cannot identify
+which deleted-at field it would need to check. Use one of these instead:
+
+- switch to the schema: `from(post in Post)`
+- attach the schema explicitly: `from(post in {"posts", Post})`
+- configure a third-party source with
+  [`bypass_schemas` or `bypass_tables`](repo-module-setup.md#bypassing-schemas-and-tables)
+
+Only acknowledge a schema-less update target when the query is intentional and
+it is acceptable for matching soft-deleted rows to be updated too:
+
+```elixir
+from(row in "posts", where: field(row, :author_id) == ^author_id)
+|> Repo.update_all([set: [status: "archived"]], allow_schema_less_sources: true)
+```
+
+`allow_schema_less_sources: true` preserves default Ecto behavior for the
+update target, allowing schema-less query shape but cannot add
+`deleted_at IS NULL`, so matching soft-deleted rows are updated too,
+essentially removing soft-deleted row filtering that Lazarus provides.
+
+### Raw SQL in bulk updates
+
+Fragments in `Repo.update_all/3` queries raise by default, including fragments
+inside Ecto `update` expressions. Lazarus raises because raw SQL can hide table
+references or predicates it cannot inspect, so it cannot guarantee that
+soft-deleted rows are skipped.
+
+```elixir
+# Raises by default
+from(post in Post,
+  where: fragment("lower(?) = ?", post.title, ^title)
+)
+|> Repo.update_all(set: [status: "archived"])
+```
+
+Use schema-aware Ecto expressions when possible. If the raw SQL is intentional
+and you have no other option, pass `allow_raw_sql: true`.
+
+```elixir
+from(post in Post,
+  where: fragment("lower(?) = ?", post.title, ^title)
+)
+|> Repo.update_all([set: [status: "archived"]], allow_raw_sql: true)
+```
+
+The raw SQL opt-in acknowledges the fragment, but Lazarus still skips
+soft-deleted rows in schema-aware sources unless `with_deleted: true` is also
+passed.
+
+## Soft Deletes
+
+`Repo.soft_delete_all/2` needs a schema-aware root because Lazarus must know
+which deleted-at and deletion-reason fields to update.
 
 ### Supported
 

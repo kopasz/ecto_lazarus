@@ -1386,6 +1386,28 @@ defmodule Lazarus.RepoSoftDeleteTest do
       end
     end
 
+    test "soft_delete_all preserves allow_schema_less_sources for internal update_all" do
+      location = insert_location()
+      author = insert_author(location)
+
+      query =
+        from(location in TestLocation,
+          join: author in "test_authors",
+          on: field(author, :test_location_id) == location.id,
+          where: location.id == ^location.id and field(author, :id) == ^author.id
+        )
+
+      assert_raise ArgumentError, ~r/schema-less join sources like "test_authors"/, fn ->
+        Repo.soft_delete_all(query, cascade: false)
+      end
+
+      assert Repo.soft_delete_all(query, cascade: false, allow_schema_less_sources: true) ==
+               {1, nil}
+
+      assert Repo.get(TestLocation, location.id) == nil
+      assert Repo.get(TestLocation, location.id, with_deleted: true).deleted_at != nil
+    end
+
     test "soft_delete_all raises for fragment-backed roots even when raw SQL is allowed" do
       query =
         from(row in fragment("select ?::integer as id", ^123),
@@ -2333,6 +2355,30 @@ defmodule Lazarus.RepoSoftDeleteTest do
       assert reloaded_nilify_child.deleted_at == nil
       assert reloaded_nilify_grandchild.hard_child_id == nil
       assert reloaded_nilify_grandchild.deleted_at == nil
+    end
+
+    test "cascade nilification preserves allow_schema_less_sources for internal update_all" do
+      parent = insert_cascade_parent()
+      hard_child = insert_cascade_hard_child(parent)
+      nilify_grandchild = insert_cascade_nilify_grandchild(hard_child)
+      location = insert_location()
+      author = insert_author(location)
+
+      query =
+        from(parent in TestCascadeParent,
+          join: author in "test_authors",
+          on: field(author, :id) == ^author.id,
+          where: parent.id == ^parent.id
+        )
+
+      assert_raise ArgumentError, ~r/schema-less join sources like "test_authors"/, fn ->
+        Repo.soft_delete_all(query)
+      end
+
+      assert Repo.soft_delete_all(query, allow_schema_less_sources: true) == {1, nil}
+
+      assert Repo.get(TestCascadeHardChild, hard_child.id, with_deleted: true) == nil
+      assert Repo.get!(TestCascadeNilifyGrandchild, nilify_grandchild.id).hard_child_id == nil
     end
 
     test "soft-delete cascades pass repo prefix opts to hard_delete_all" do

@@ -115,9 +115,10 @@ use Lazarus,
   bypass_tables: ["oban_peers"]
 ```
 
-Bypassed schemas and tables keep ordinary `delete` and `delete_all` behavior
-and are left alone by Lazarus read filtering. When a bypassed source is the
-root of an Ecto query, Lazarus leaves that whole query alone, including
+Bypassed schemas and tables are left alone by Lazarus. Reads, updates, and
+deletes against them use Ecto behavior, including `update`, `update_all`,
+`delete`, and `delete_all` where those operations apply. When a bypassed source
+is the root of an Ecto query, Lazarus leaves that whole query alone, including
 fragments. A bypassed join is allowed, but it does not make unrelated fragments
 or unrelated schema-less sources safe.
 

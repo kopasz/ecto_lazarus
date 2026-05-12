@@ -41,6 +41,7 @@ defmodule Lazarus.Runtime do
   ]
 
   @repo_option_keys @lazarus_option_keys
+  @update_repo_option_keys @lazarus_option_keys -- [:allow_raw_sql, :allow_schema_less_sources]
   @read_repo_option_keys @lazarus_option_keys -- [:allow_raw_sql, :allow_schema_less_sources]
 
   @transaction_option_keys [
@@ -183,7 +184,7 @@ defmodule Lazarus.Runtime do
 
     query
     |> where([row], is_nil(field(row, ^deleted_at_field)))
-    |> repo.update_all([set: set], repo_opts(opts))
+    |> repo.update_all([set: set], update_repo_opts(opts))
   end
 
   defp soft_delete_all_with_cascade(repo, queryable, opts) do
@@ -313,7 +314,10 @@ defmodule Lazarus.Runtime do
     related_key = association.related_key
 
     association_query(parent_query, association)
-    |> repo.update_all([set: [{related_key, nil}]], repo_opts(opts))
+    |> repo.update_all(
+      [set: [{related_key, nil}]],
+      Keyword.put(update_repo_opts(opts), :with_deleted, true)
+    )
   end
 
   defp association_query(parent_query, association) do
@@ -461,6 +465,7 @@ defmodule Lazarus.Runtime do
   defp put_struct_prefix(opts, _struct), do: opts
 
   defp repo_opts(opts), do: Keyword.drop(opts, @repo_option_keys)
+  defp update_repo_opts(opts), do: Keyword.drop(opts, @update_repo_option_keys)
   defp read_repo_opts(opts), do: Keyword.drop(opts, @read_repo_option_keys)
   defp transaction_opts(opts), do: Keyword.take(opts, @transaction_option_keys)
 

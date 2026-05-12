@@ -12,6 +12,7 @@ Soft deletion is one of those patterns that looks simple until a team has to liv
 
 - Direct `Repo.delete*` and `Repo.delete_all*` are deprecated and overridden to raise, in favour of forcing explicit soft and hard delete paths (e.g. `Repo.soft_delete(...)`, `Repo.hard_delete(...)`)
 - Reads (`Repo.get/2`, `Repo.all/1`, etc.) skip soft-deleted rows by default. To include soft-deleted rows, `with_deleted: true` option can be passed
+- Updates (`Repo.update*`, `Repo.update_all`, loaded `Repo.insert_or_update*`) skip soft-deleted rows by default. To update soft-deleted rows intentionally, pass `with_deleted: true`
 - Soft deletes cascade associations where relationships define `on_delete: :delete_all` behaviour
 - Automatic soft-delete for delete-triggering Ecto association replacement flows such as `on_replace: :delete` and `on_replace: :delete_if_exists`
 - `timestamps()`-like schema and migration helpers
@@ -21,7 +22,7 @@ Soft deletion is one of those patterns that looks simple until a team has to liv
 Lazarus revolves around schemas and heavily depends on schema completeness. This means:
 - Lazarus cannot safely inspect arbitrary SQL. Raw SQL fragments and direct SQL calls raise by default; pass `allow_raw_sql: true` only when you intentionally accept that Lazarus cannot inspect that SQL.
 - For soft-delete cascading to work properly, database relationships must be reflected in schemas, as well as their `ON DELETE` options (learn more from [Cascade Soft-Deletes](guides/cascade-soft-deletes.md) guide)
-- Soft-delete write paths require schema-aware query roots. Queries with raw table names are not supported for soft-delete writes (learn more from [Query Support](guides/query-support.md) guide)
+- Updates and soft deletes need schema metadata to avoid touching soft-deleted rows. Use schemas or `{"posts", Post}` for update and soft-delete queries. Schema-less `Repo.update_all` calls raise by default and can be allowed with `allow_schema_less_sources: true`, but Lazarus cannot filter soft-deleted rows without schema metadata (learn more from [Query Support](guides/query-support.md) guide)
 - On reads, schema-less Ecto sources such as `from(row in "posts")` raise by default because Lazarus cannot attach schema-aware soft-delete filters. Prefer schemas, `{"posts", Post}`, or pass `allow_schema_less_sources: true` for an intentional one-off. For third-party library tables, use repo-level source bypasses where possible.
 
 See [Overcoming Limitations](guides/overcoming-limitations.md) for the full list of limitations and escape hatches.
@@ -51,7 +52,7 @@ That does three things:
 
 - Blocks direct `Repo.delete*` and `Repo.delete_all*` calls unless the schema or table is bypassed
 - Adds explicit `Repo.soft_delete*` and `Repo.hard_delete*` functions
-- Filters soft-deleted rows out of normal reads by default
+- Hides soft-deleted rows from normal reads and skips them in updates by default
 
 See [Repo Module Setup](guides/repo-module-setup.md) guide for more info
 
@@ -91,7 +92,25 @@ This adds `deleted_at` and `deletion_reason` fields by default.
 
 See [Migration Setup](guides/migration-setup.md) guide for more info
 
-### 4. Use the explicit delete APIs
+### 4. Read and update active rows normally
+
+```elixir
+Repo.get(Post, id)
+Repo.all(Post)
+
+post
+|> Ecto.Changeset.change(title: "Updated")
+|> Repo.update()
+
+from(post in Post, where: post.author_id == ^author_id)
+|> Repo.update_all(set: [status: "archived"])
+```
+
+Soft-deleted rows are hidden from reads and skipped by updates.
+
+See [Fetch, Update, and Delete APIs](guides/fetch-and-delete-apis.md) and [Query Support](guides/query-support.md) guides for more info
+
+### 5. Use the explicit delete APIs
 
 ```elixir
 Repo.soft_delete(post, reason: "deleted by user")
@@ -100,16 +119,20 @@ Repo.hard_delete(post)
 Repo.hard_delete_all(Post)
 ```
 
-See [Fetch and Delete APIs](guides/fetch-and-delete-apis.md) and [Query Support](guides/query-support.md) guides for more info
+See [Fetch, Update, and Delete APIs](guides/fetch-and-delete-apis.md) and [Query Support](guides/query-support.md) guides for more info
 
-### 5. Read deleted rows only when you mean to
+### 6. Include deleted rows only when you mean to
 
 ```elixir
 Repo.get(Post, id, with_deleted: true)
 Repo.all(Post, with_deleted: true)
+
+post
+|> Ecto.Changeset.change(title: "Restore note")
+|> Repo.update(with_deleted: true)
 ```
 
-See [Fetch and Delete APIs](guides/fetch-and-delete-apis.md) and [Query Support](guides/query-support.md) guides for more info
+See [Fetch, Update, and Delete APIs](guides/fetch-and-delete-apis.md) and [Query Support](guides/query-support.md) guides for more info
 
 ## Cascade soft-deletes
 
