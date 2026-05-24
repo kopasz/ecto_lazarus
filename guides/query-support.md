@@ -1,20 +1,21 @@
 # Query Support
 
-Lazarus applies soft-delete behavior automatically only when it can interpret a
-query source safely. This guide explains which query source shapes are
-supported, which ones are not, and what happens for reads, updates, soft
-deletes, and hard deletes.
+Lazarus applies soft-delete behavior automatically only when it can interpret an
+Ecto query source safely. This guide explains which query shapes are supported,
+which ones are rejected, and where the rules differ across reads, bulk updates,
+bulk soft-deletes, and bulk hard-deletes.
 
 ## Terminology
 
 `schema-aware source`
 
-- A schema-backed source like `Author` or `from(author in Author)`.
+- A schema source like `Author` or `from(author in Author)`.
 - A schema-attached tuple source like `from(author in {"authors", Author})`.
 
 `derived raw source`
 
-- A raw-looking source name that is defined inside the same query, currently through a CTE.
+- A raw-looking source name that is defined inside the same query, currently
+  through a CTE.
 - Example:
 
 ```elixir
@@ -32,7 +33,8 @@ query =
 
 `schema-less source`
 
-- A bare raw table string with no schema attached, such as `from(row in "authors")` or `join: row in "authors"`.
+- A bare table string with no schema attached, such as `from(row in "authors")`
+  or `join: row in "authors"`.
 
 ## Reads
 
@@ -68,16 +70,18 @@ from(author in {"authors", Author}, select: author.id)
 
 # Soft-deleted posts AND comments are included
 from(post in Post,
-  join: comment in {"comments", Comment},
+  join: comment in Comment,
   on: comment.post_id == post.id,
   select: {post.id, comment.id}
 )
 |> Repo.all(with_deleted: true)
 ```
 
-That same `with_deleted: true` opt applies to schema-backed joined sources, not just query roots.
+That same `with_deleted: true` opt applies to schema-aware joined sources, not
+just query roots.
 
-For outer joins, Lazarus keeps the soft-delete predicate on the join itself, so outer-join semantics are preserved while soft-deleted joined rows stay hidden.
+For outer joins, Lazarus keeps the soft-delete predicate on the join itself, so
+outer-join semantics are preserved while soft-deleted joined rows stay hidden.
 
 `with_deleted: true` only controls row visibility. It does not allow query
 shapes Lazarus cannot inspect. Use `allow_raw_sql: true` for intentional raw
@@ -105,7 +109,7 @@ That includes:
 - combination queries such as `union_all`
 
 The same `with_deleted: true` opt disables all of that recursive filtering for
-the whole reads and updates, which means soft-deleted records will be included.
+the whole operation, which means soft-deleted records will be included.
 
 #### \`where\` / \`exists(...)\`
 
@@ -216,7 +220,8 @@ from(location in Location,
 
 #### CTEs
 
-CTE-backed raw-looking sources are allowed because Lazarus filters the schema-aware query that defines the CTE:
+CTE-backed raw-looking sources are allowed because Lazarus filters the
+schema-aware query that defines the CTE:
 
 ```elixir
 cte =
@@ -259,23 +264,6 @@ from(result in subquery(query_a))
 
 Both branches are filtered unless you opt out with `with_deleted: true`.
 
-### Derived raw sources
-
-Derived raw sources are allowed on the read path. Lazarus relies on the query that defines them.
-
-```elixir
-cte =
-  from(author in Author,
-    select: %{id: author.id}
-  )
-
-from(row in "visible_authors",
-  select: field(row, :id)
-)
-|> with_cte("visible_authors", as: ^cte)
-|> Repo.all()
-```
-
 ### Schema-less Sources
 
 Schema-less roots and joins raise by default.
@@ -304,16 +292,16 @@ Use one of these instead:
 
 - switch to the schema: `from(author in Author)`
 - attach the schema explicitly: `from(author in {"authors", Author})`
-- acknowledge the schema-less source: `Repo.all(query, allow_schema_less_sources: true)`
+- acknowledge the schema-less source with: `allow_schema_less_sources: true`
 - configure a third-party source with
   [`bypass_schemas` or `bypass_tables`](repo-module-setup.md#bypassing-schemas-and-tables)
 
 `allow_schema_less_sources: true` is the explicit per-query opt-in for
-schema-less sources. It does not allow fragments or direct SQL calls.
-Repo-level bypasses are for third-party sources Lazarus should always leave
-alone. When a bypassed source is the query root, Lazarus leaves the whole Ecto
-query alone, including fragments. Bypassed schema-less joins are allowed, but a
-bypassed join does not make unrelated fragments in the rest of the query safe.
+schema-less sources. It does not allow fragments or direct SQL calls. Repo-level
+bypasses are for third-party sources Lazarus should always leave alone. When a
+bypassed source is the query root, Lazarus leaves the whole Ecto query alone,
+including fragments. Bypassed schema-less joins are allowed, but a bypassed join
+does not make unrelated fragments in the rest of the query safe.
 
 Read more about repo-level bypasses in
 [Bypassing schemas and tables](repo-module-setup.md#bypassing-schemas-and-tables).
@@ -368,87 +356,26 @@ Repo.stream("select * from authors", [], allow_raw_sql: true)
 ```
 
 Repo-level `allow_raw_sql: true` is generally not recommended. It compromises
-safety by removing Lazarus' ability to nudge developers toward schema-aware
-Ecto patterns it can inspect, so it should only be used as a last resort when
-raw SQL restrictions are too disruptive and narrower per-call opts or a separate
-repo will not work. See [Overcoming Limitations](overcoming-limitations.md#raw-sql).
+safety by removing Lazarus' ability to nudge developers toward schema-aware Ecto
+patterns it can inspect, so it should only be used as a last resort when raw SQL
+restrictions are too disruptive and narrower per-call opts or a separate repo
+will not work. See [Overcoming Limitations](overcoming-limitations.md#raw-sql).
 
-Direct calls to `Ecto.Adapters.SQL.query/4` or
-`Ecto.Adapters.SQL.stream/4` bypass Lazarus entirely.
+Direct calls to `Ecto.Adapters.SQL.query/4` or `Ecto.Adapters.SQL.stream/4`
+bypass Lazarus entirely.
 
-## Updates
+## Bulk Update Queries
 
-For schemas that use `soft_deletes()`, Lazarus changes update behavior in one
-specific way: soft-deleted rows are not modified by default. Active rows still
-go through Ecto's normal update flow.
+`Repo.update_all/3` is the update API that accepts Ecto queries. It uses the
+[same recursive filtering model as reads](#what-gets-filtered-recursively):
+schema-aware roots, joins, subqueries, CTE definitions, combinations, selected
+return values, and Ecto `update` expressions are filtered by default. Passing
+`with_deleted: true` disables that filtering for the whole bulk update.
 
-### Single-row updates
+For single-row `Repo.update*` and loaded `Repo.insert_or_update*` behavior, see
+[Fetch, Update, and Delete APIs](fetch-and-delete-apis.md#update-apis).
 
-`Repo.update/2`, `Repo.update!/2`, loaded `Repo.insert_or_update/2`, and loaded
-`Repo.insert_or_update!/2` treat changed soft-deleted changesets as stale unless
-you pass `with_deleted: true`.
-
-```elixir
-# Suppose this post has already been soft-deleted.
-post =
-  Repo.get!(Post, id, with_deleted: true)
-  |> Ecto.Changeset.change(title: "Updated title")
-
-# Raises Ecto.StaleEntryError by default, or returns a stale changeset
-# when stale_error_field is configured.
-Repo.update(post)
-```
-
-To intentionally update that soft-deleted post:
-
-```elixir
-Repo.update(post, with_deleted: true)
-```
-
-Invalid changesets, unchanged non-forced changesets, schemas without Lazarus
-soft-delete fields, and bypassed schemas keep default Ecto behavior.
-
-### Multi-row (bulk) updates
-
-Schema-aware `Repo.update_all/3` roots and joins skip soft-deleted rows by
-default. Suppose an author has two active posts and one soft-deleted post:
-
-```elixir
-{2, nil} =
-  from(post in Post, where: post.author_id == ^author_id)
-  |> Repo.update_all(set: [status: "archived"])
-
-{2, nil} =
-  from(post in {"posts", Post}, where: post.author_id == ^author_id)
-  |> Repo.update_all(set: [status: "archived"])
-```
-
-Only the two active posts are updated. To update all three matching posts,
-including the soft-deleted one, pass `with_deleted: true`:
-
-```elixir
-{3, nil} =
-  from(post in Post, where: post.author_id == ^author_id)
-  |> Repo.update_all([set: [status: "archived"]], with_deleted: true)
-```
-
-### Single-row and bulk inserts
-
-Built `Repo.insert_or_update/2` changesets still insert normally because there
-is no existing row to protect:
-
-```elixir
-%Post{}
-|> Ecto.Changeset.change(title: "New post")
-|> Repo.insert_or_update()
-```
-
-### Bulk update recursion
-
-Bulk updates use the
-[same recursive filtering model as reads](#what-gets-filtered-recursively).
-Lazarus filters schema-aware joins, subqueries, CTE definitions, `where`
-expressions, selected return values, and Ecto `update` expressions.
+### Recursive filtering
 
 Suppose one post has an active comment and another post has only soft-deleted
 comments:
@@ -481,17 +408,17 @@ which deleted-at field it would need to check. Use one of these instead:
   [`bypass_schemas` or `bypass_tables`](repo-module-setup.md#bypassing-schemas-and-tables)
 
 Only acknowledge a schema-less update target when the query is intentional and
-it is acceptable for matching soft-deleted rows to be updated too:
+it is acceptable for Lazarus to leave that target unfiltered:
 
 ```elixir
 from(row in "posts", where: field(row, :author_id) == ^author_id)
 |> Repo.update_all([set: [status: "archived"]], allow_schema_less_sources: true)
 ```
 
-`allow_schema_less_sources: true` preserves default Ecto behavior for the
-update target, allowing schema-less query shape but cannot add
-`deleted_at IS NULL`, so matching soft-deleted rows are updated too,
-essentially removing soft-deleted row filtering that Lazarus provides.
+`allow_schema_less_sources: true` preserves default Ecto behavior for the update
+target, allowing schema-less query shape but cannot add `deleted_at IS NULL`, so
+matching soft-deleted rows are updated too, essentially removing soft-deleted
+row filtering that Lazarus provides.
 
 ### Raw SQL in bulk updates
 
@@ -522,57 +449,120 @@ The raw SQL opt-in acknowledges the fragment, but Lazarus still skips
 soft-deleted rows in schema-aware sources unless `with_deleted: true` is also
 passed.
 
-## Soft Deletes
+## Bulk Soft-Delete Queries
 
-`Repo.soft_delete_all/2` needs a schema-aware root because Lazarus must know
-which deleted-at and deletion-reason fields to update.
-
-### Supported
+`Repo.soft_delete_all/2` is the soft-delete API that accepts Ecto queries. Its
+root must be schema-aware because Lazarus needs schema metadata to know which
+deleted-at field and deletion-reason field to update. For that reason,
+`allow_schema_less_sources: true` does not allow a schema-less root:
 
 ```elixir
-Repo.soft_delete_all(Author)
+# Success
+Repo.soft_delete_all(Post)
+Repo.soft_delete_all(from(post in Post, where: post.author_id == ^author_id))
+Repo.soft_delete_all(
+  from(post in {"posts", Post}, where: post.author_id == ^author_id)
+)
 
-from(author in Author, where: author.id == ^id)
+# Raises
+from(row in "posts", where: field(row, :author_id) == ^author_id)
 |> Repo.soft_delete_all()
 
-from(author in {"authors", Author}, where: author.id == ^id)
+# Still raises; allow_schema_less_sources does not apply to the root
+from(row in "posts", where: field(row, :author_id) == ^author_id)
+|> Repo.soft_delete_all(allow_schema_less_sources: true)
+```
+
+Prefer schema-aware joins and nested sources for the same reason.
+
+```elixir
+# Success (schema-aware root and join)
+from(post in Post,
+  join: flag in PostFlags,
+  on: field(flag, :post_id) == post.id,
+  where: field(flag, :name) == "expired"
+)
+|> Repo.soft_delete_all()
+
+# Raises because the join is schema-less
+from(post in Post,
+  join: flag in "post_flags",
+  on: field(flag, :post_id) == post.id,
+  where: field(flag, :name) == "expired"
+)
 |> Repo.soft_delete_all()
 ```
 
-### Unsupported
-
-These raise immediately:
+If a schema-less join or nested source is unavoidable,
+`allow_schema_less_sources: true` acknowledges that Lazarus cannot inspect that
+source. It does nothing for the root query, but still applies inside a
+soft-delete query, so it can acknowledge schema-less joins and nested sources as
+long as the root remains schema-aware:
 
 ```elixir
-from(row in "authors", where: field(row, :id) == ^id)
-|> Repo.soft_delete_all()
+# Success (schema-less join is acknowledged explicitly)
+from(post in Post,
+  join: flag in "post_flags",
+  on: field(flag, :post_id) == post.id,
+  where: field(flag, :name) == "expired"
+)
+|> Repo.soft_delete_all(allow_schema_less_sources: true)
 ```
 
+Keep in mind that allowing schema-less sources does not make them safe. Lazarus
+is still unable to inspect and apply soft-delete filtering to them.
+
+Fragments inside a bulk soft-delete query raise by default, just like read and
+bulk-update fragments. Pass `allow_raw_sql: true` only when the fragment is
+intentional. Fragment-backed roots still raise even with `allow_raw_sql: true`
+because the root must be schema-aware.
+
 ```elixir
+# Success (fragment predicate is acknowledged explicitly)
+from(post in Post,
+  where: fragment("lower(?) = ?", post.title, ^title)
+)
+|> Repo.soft_delete_all(allow_raw_sql: true)
+
+# Raises because the root is not schema-aware
+from(row in fragment("select * from posts"))
+|> Repo.soft_delete_all(allow_raw_sql: true)
+```
+
+Like Ecto bulk write targets, `Repo.soft_delete_all/2` also cannot use a
+`subquery(...)` as the query root:
+
+```elixir
+# Raises
 inner =
-  from(author in Author,
-    where: author.id == ^id,
-    select: author
+  from(post in Post,
+    where: post.id == ^id,
+    select: post
   )
 
-from(author in subquery(inner))
+from(post in subquery(inner))
 |> Repo.soft_delete_all()
 ```
 
-That rule also applies when `cascade: true` is present. Cascade soft-delete needs a schema-aware root source.
+That raises because the root is a derived subquery instead of the table being
+updated. This is only a root-target restriction. Subqueries inside `where`,
+`join`, `exists(...)`, CTEs, and other nested query positions remain supported
+and are filtered recursively.
 
-## Hard-delete Writes
+## Bulk Hard-Delete Queries
 
-Hard delete is the explicit escape hatch and remains broad.
-
-These are all allowed as long as Ecto and the database support them:
+`Repo.hard_delete_all/2` delegates to Ecto's physical bulk-delete path. Lazarus
+does not apply soft-delete filtering and does not require schema metadata, so
+schema-aware roots and schema-less table roots are allowed as long as Ecto and
+the database support the delete query.
 
 ```elixir
-Repo.hard_delete(author)
-
 from(author in Author, where: author.id == ^id)
 |> Repo.hard_delete_all()
 
 from(row in "authors", where: field(row, :id) == ^id)
 |> Repo.hard_delete_all()
 ```
+
+For single-row `Repo.hard_delete*` behavior, see
+[Fetch, Update, and Delete APIs](fetch-and-delete-apis.md#hard-delete-one-row).

@@ -529,7 +529,7 @@ defmodule Lazarus.Repo do
       ## Query Support
 
       Hard delete is the explicit escape hatch, so it remains available for
-      schema-backed queries and schema-less table queries that Ecto can delete
+      schema-aware queries and schema-less table queries that Ecto can delete
       from.
 
       ## Examples

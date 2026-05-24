@@ -6,7 +6,7 @@ defmodule Lazarus.Query do
   Most applications will not call this module directly. The same behavior is
   normally reached through `use Lazarus` or `Lazarus.deep_filter_soft_deleted/2`.
 
-  It filters schema-backed query roots and joined sources, recurses into
+  It filters schema-aware query roots and joined sources, recurses into
   subqueries and query combinations, rejects raw SQL fragments unless
   `allow_raw_sql: true` is passed, and rejects schema-less sources unless
   `allow_schema_less_sources: true` is passed.
@@ -279,7 +279,7 @@ defmodule Lazarus.Query do
          _join_ix
        ) do
     # Supported cross_lateral usage is typically subquery-backed and gets
-    # filtered via recurse_join_source/2. Direct schema-backed forms are not a
+    # filtered via recurse_join_source/2. Direct schema-aware forms are not a
     # reachable PostgreSQL query shape, so we intentionally skip join-level
     # rewriting here.
     join

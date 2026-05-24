@@ -362,7 +362,7 @@ defmodule Lazarus.RepoSoftDeleteTest do
   end
 
   describe "joins" do
-    test "schema-backed inner joins are filtered by default and with_deleted opts in" do
+    test "schema-aware inner joins are filtered by default and with_deleted opts in" do
       location = insert_location()
       gone = insert_author(location, %{deleted_at: now()})
       kept = insert_author(location)
@@ -477,7 +477,7 @@ defmodule Lazarus.RepoSoftDeleteTest do
       assert ids_with_deleted == [gone.id, kept.id]
     end
 
-    test "fragment-backed roots still filter schema-backed joins when raw SQL is allowed" do
+    test "fragment-backed roots still filter schema-aware joins when raw SQL is allowed" do
       location = insert_location()
       gone = insert_author(location, %{deleted_at: now()})
       kept = insert_author(location)
@@ -1911,7 +1911,7 @@ defmodule Lazarus.RepoSoftDeleteTest do
       assert Repo.get(BypassSchema, bang_changeset_id) == nil
     end
 
-    test "bypassed schemas cover schema-backed queries and tables cover schema-less ones" do
+    test "bypassed schemas cover schema-aware queries and tables cover schema-less ones" do
       schema_query_record = %BypassSchema{label: "schema query"} |> Repo.insert!()
       schema_source_record = %BypassSchema{label: "schema source"} |> Repo.insert!()
       _schema_module_record = %BypassSchema{label: "schema module"} |> Repo.insert!()
@@ -2224,7 +2224,7 @@ defmodule Lazarus.RepoSoftDeleteTest do
       assert reloaded_child.deleted_at == nil
     end
 
-    test "cascade raises on non-schema-backed queries and on depth exhaustion" do
+    test "cascade raises on non-schema-aware queries and on depth exhaustion" do
       assert_raise ArgumentError, ~r/soft_delete_all\/3 requires a schema-aware source/, fn ->
         Repo.soft_delete_all(from(row in "test_locations"), cascade: true)
       end

@@ -19,7 +19,7 @@ defmodule Lazarus.Runtime do
     * `:skip_associations` - skips selected association fields during cascade
     * `:cascade_depth` - caps recursive cascade depth
 
-  Cascading requires a schema-backed query root because association metadata is
+  Cascading requires a schema-aware query root because association metadata is
   read from the Ecto schema definitions. For the behavior of cascades and
   `on_replace`, see the "Cascade Soft-Deletes" and "Assoc Replace" guides.
   """
@@ -149,7 +149,7 @@ defmodule Lazarus.Runtime do
 
   ## Query Requirements
 
-  With `cascade: true`, the query root must be schema-backed. Raw-table and
+  With `cascade: true`, the query root must be schema-aware. Schema-less and
   subquery roots are rejected for soft-delete writes.
   """
   def soft_delete_all(repo, queryable, opts \\ []) do

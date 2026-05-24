@@ -7,26 +7,31 @@ With `cascade: false`, Lazarus only soft-deletes the records matched by the
 delete call.
 
 When cascading is enabled, Lazarus follows schema association metadata
-recursively:
+recursively in a transaction:
 
-| Association option | Soft-delete mode |
-| --- | --- |
-| `on_delete: :delete_all` | soft-deletes the child branch |
+| Association option       | Soft-delete mode                          |
+| ------------------------ | ----------------------------------------- |
+| `on_delete: :delete_all` | soft-deletes the child branch             |
 | `on_delete: :nilify_all` | noops because the parent row still exists |
-| `on_delete: :nothing` | noops |
+| `on_delete: :nothing`    | noops                                     |
 
 If a related schema is being soft-deleted via `on_delete: :delete_all` but does
 not include `deleted_at`, the operation raises `ArgumentError`. It will NOT
 silently fail, skip, or hard delete.
 
 Related schemas do not need `deleted_at` when that branch is hard-deleted via
-`@hard_delete_on_cascade` (see [Forcing hard delete during cascades](#forcing-hard-delete-during-cascades)).
+`@hard_delete_on_cascade` (see
+[Forcing hard delete during cascades](#forcing-hard-delete-during-cascades)).
+
+If any of the soft-delete cascade branches fail, the whole transaction will be
+rolled back.
 
 ## Schema examples
 
 Suppose we have a `Post` which has many `Comment`'s
 
-If we want `Repo.soft_delete(post)` to cascade soft-delete all comments that belong to that post, we'd need to set them up like so:
+If we want `Repo.soft_delete(post)` to cascade soft-delete all comments that
+belong to that post, we'd need to set them up like so:
 
 ```elixir
 # comment.ex
@@ -65,7 +70,8 @@ end
 
 ## Controlling cascades
 
-By default, cascading is enabled. A simple soft-delete function call like this will cascade all eligible associations:
+By default, cascading is enabled. A simple soft-delete function call like this
+will cascade all eligible associations:
 
 ```elixir
 Repo.soft_delete(post)
@@ -85,7 +91,8 @@ Repo.soft_delete(post, cascade: true, skip_associations: [:comments])
 
 ## Forcing hard delete during cascades
 
-Use `@hard_delete_on_cascade` when a particular association should always be physically deleted even though the parent delete is a soft delete:
+Use `@hard_delete_on_cascade` when a particular association should always be
+physically deleted even though the parent delete is a soft delete:
 
 ```elixir
 @hard_delete_on_cascade [:ratings]
@@ -100,7 +107,8 @@ end
 Repo.soft_delete(post)
 ```
 
-In the example above, `:comments` are soft-deleted if they support soft deletion, while `:ratings` are hard-deleted.
+In the example above, `:comments` are soft-deleted if they support soft
+deletion, while `:ratings` are hard-deleted.
 
 Associations listed in `@hard_delete_on_cascade` do not need `deleted_at`.
 `@hard_delete_on_cascade` only switches associations that also use
@@ -109,12 +117,16 @@ Associations listed in `@hard_delete_on_cascade` do not need `deleted_at`.
 Once Lazarus enters a hard-delete branch, descendant associations follow their
 own schema metadata recursively:
 
-| Association option | Hard-delete mode |
-| --- | --- |
-| `on_delete: :delete_all` | hard-deletes the child branch |
-| `on_delete: :nilify_all` | nulls the child foreign key |
-| `on_delete: :nothing` | noops and database constraints may reject the hard delete |
+| Association option       | Hard-delete mode                                          |
+| ------------------------ | --------------------------------------------------------- |
+| `on_delete: :delete_all` | hard-deletes the child branch                             |
+| `on_delete: :nilify_all` | nulls the child foreign key                               |
+| `on_delete: :nothing`    | noops and database constraints may reject the hard delete |
 
 ## Additional notes
 
-Keep cascade rules in schemas, not only in database migrations: soft-delete behavior is driven by Ecto schema metadata, not by database FK actions, so it's recommended that you keep cascade rules in schemas rather than relying on migrations/database only. Keep in mind defining them in both places can easily drift out of sync.
+Keep cascade rules in schemas, not only in database migrations: soft-delete
+behavior is driven by Ecto schema metadata, not by database FK actions, so it's
+recommended that you keep cascade rules in schemas rather than relying on
+migrations/database only. Keep in mind defining them in both places can easily
+drift out of sync.

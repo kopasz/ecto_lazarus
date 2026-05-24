@@ -4,6 +4,8 @@
 
 A soft-delete library for Ecto/Elixir with guard rails.
 
+Lazarus is a strict soft-delete safety layer for Ecto, not just a convenience wrapper. It is for applications where soft-delete correctness matters more than unrestricted query flexibility.
+
 ## Motivation
 
 Soft deletion is one of those patterns that looks simple until a team has to live with it at scale. Across multiple teams and projects, I kept seeing the same class of bugs surface around deletion logic: records being hard-deleted accidentally, soft-deleted records leaking back into queries, and edge cases slipping through in more complex queries through subqueries, joins, and unions. This package came out of that frustration: it aims to make soft-delete behavior predictable and reduce the number of ways developers can get it wrong.
@@ -11,19 +13,21 @@ Soft deletion is one of those patterns that looks simple until a team has to liv
 ## Features
 
 - Direct `Repo.delete*` and `Repo.delete_all*` are deprecated and overridden to raise, in favour of forcing explicit soft and hard delete paths (e.g. `Repo.soft_delete(...)`, `Repo.hard_delete(...)`)
-- Reads (`Repo.get/2`, `Repo.all/1`, etc.) skip soft-deleted rows by default. To include soft-deleted rows, `with_deleted: true` option can be passed
-- Updates (`Repo.update*`, `Repo.update_all`, loaded `Repo.insert_or_update*`) skip soft-deleted rows by default. To update soft-deleted rows intentionally, pass `with_deleted: true`
+- Reads (`Repo.get/2`, `Repo.all/1`, etc.) skip soft-deleted rows by default. To include soft-deleted rows, pass `with_deleted: true`
+- Updates (`Repo.update/2`, `Repo.update_all/3`, etc.) skip soft-deleted rows by default. To update soft-deleted rows intentionally, pass `with_deleted: true`
+- Soft-deleted rows stay hidden through complex Ecto query shapes like joins, subqueries, CTEs, and unions
 - Soft deletes cascade associations where relationships define `on_delete: :delete_all` behaviour
 - Automatic soft-delete for delete-triggering Ecto association replacement flows such as `on_replace: :delete` and `on_replace: :delete_if_exists`
-- `timestamps()`-like schema and migration helpers
+- Schema and migration helpers
 
 ## Limitations / Considerations
 
-Lazarus revolves around schemas and heavily depends on schema completeness. This means:
-- Lazarus cannot safely inspect arbitrary SQL. Raw SQL fragments and direct SQL calls raise by default; pass `allow_raw_sql: true` only when you intentionally accept that Lazarus cannot inspect that SQL.
-- For soft-delete cascading to work properly, database relationships must be reflected in schemas, as well as their `ON DELETE` options (learn more from [Cascade Soft-Deletes](guides/cascade-soft-deletes.md) guide)
-- Updates and soft deletes need schema metadata to avoid touching soft-deleted rows. Use schemas or `{"posts", Post}` for update and soft-delete queries. Schema-less `Repo.update_all` calls raise by default and can be allowed with `allow_schema_less_sources: true`, but Lazarus cannot filter soft-deleted rows without schema metadata (learn more from [Query Support](guides/query-support.md) guide)
-- On reads, schema-less Ecto sources such as `from(row in "posts")` raise by default because Lazarus cannot attach schema-aware soft-delete filters. Prefer schemas, `{"posts", Post}`, or pass `allow_schema_less_sources: true` for an intentional one-off. For third-party library tables, use repo-level source bypasses where possible.
+- Lazarus may issue additional database queries to enforce safety, especially around updates, single-row soft deletes, and cascading deletes. This is an intentional correctness tradeoff that can affect performance-sensitive paths
+- Raw SQL and schema-less Ecto sources are restricted because Lazarus cannot safely inspect or filter what it cannot understand
+- Third-party libraries that expect ordinary Repo behavior may need source bypasses or a separate unwrapped Repo
+- Wrapping a Repo changes default behavior: reads are filtered, updates skip soft-deleted rows, and direct `Repo.delete*` and `Repo.delete_all*` calls are disabled
+- Soft-delete fields, associations, and cascade behavior need to be represented in Ecto schemas. Database foreign keys alone are not enough for Lazarus to infer soft-delete cascade rules
+- Soft-deleted rows still exist in the database, so unique constraints, indexes, foreign keys, reporting queries, and direct SQL need to account for them
 
 See [Overcoming Limitations](guides/overcoming-limitations.md) for the full list of limitations and escape hatches.
 
