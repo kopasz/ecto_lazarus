@@ -140,7 +140,7 @@ defmodule Lazarus.Repo do
         * `:reason` - string reason persisted to `deletion_reason` when the
           schema includes that field
         * `:cascade` - boolean controlling whether eligible associations are
-          cascaded (accepted values: `true`, `false`; default: `true`)
+          cascaded (accepted values: `true`, `false`; default: `false`)
         * `:reload_after_delete` - boolean controlling whether Lazarus reloads
           the soft-deleted struct from the database (accepted values: `true`,
           `false`; default: repo config `:reload_after_delete`, then `false`).
@@ -207,7 +207,7 @@ defmodule Lazarus.Repo do
         * `:reason` - string reason persisted to `deletion_reason` when the
           schema includes that field
         * `:cascade` - boolean controlling whether eligible associations are
-          cascaded (accepted values: `true`, `false`; default: `true`)
+          cascaded (accepted values: `true`, `false`; default: `false`)
         * `:skip_associations` - list of association field names to skip during
           cascading, such as `[:comments, :ratings]`
         * `:cascade_depth` - non-negative integer recursion cap for cascading

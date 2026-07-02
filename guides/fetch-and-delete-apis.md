@@ -174,6 +174,14 @@ Use `Repo.soft_delete/2` when you want to keep the row and mark it deleted.
 {:ok, deleted_post} = Repo.soft_delete(post, reason: "Deleted by user")
 ```
 
+Pass `cascade: true` when eligible associations should also be deleted:
+
+```elixir
+{:ok, deleted_post} = Repo.soft_delete(post, cascade: true)
+```
+
+See [Cascade Soft-Deletes](cascade-soft-deletes.md) for more details.
+
 Use `Repo.soft_delete!/2` when you want the same behavior but prefer a raising
 API.
 
@@ -237,6 +245,15 @@ Lazarus follows Ecto's bulk-update return shape here: `{count, nil}` without a
 
 `Repo.soft_delete_all/2` requires a schema-aware root query. See
 [Query Support](query-support.md) for the allowed query shapes.
+
+Pass `cascade: true` when the bulk soft delete should also traverse eligible
+associations:
+
+```elixir
+Repo.soft_delete_all(query, cascade: true)
+```
+
+See [Cascade Soft-Deletes](cascade-soft-deletes.md) for more details.
 
 ### Hard-delete one row
 

@@ -57,7 +57,7 @@ defmodule Lazarus.Runtime do
 
   Options:
     * `:reason` - sets the deletion-reason field when the schema supports it
-    * `:cascade` - cascades to associations when true (default: `true`)
+    * `:cascade` - cascades to associations when true (default: `false`)
     * `:reload_after_delete` - loads the soft-deleted struct from the database on
       success (default: repo config `:reload_after_delete`, then `false`). The
       default in-memory return avoids an additional database call and is faster,
@@ -137,7 +137,7 @@ defmodule Lazarus.Runtime do
     * `:reason` - string reason persisted to `deletion_reason` when the schema
       includes that field
     * `:cascade` - boolean controlling whether eligible associations are
-      cascaded (accepted values: `true`, `false`; default: `true`)
+      cascaded (accepted values: `true`, `false`; default: `false`)
     * `:skip_associations` - list of association field names to skip during
       cascading, such as `[:comments, :ratings]`
     * `:cascade_depth` - non-negative integer recursion cap for cascading
@@ -157,7 +157,7 @@ defmodule Lazarus.Runtime do
     |> Ecto.Queryable.to_query()
     |> Lazarus.Query.reject_unsafe_query!(opts)
 
-    if Keyword.get(opts, :cascade, true) do
+    if Keyword.get(opts, :cascade, false) do
       transact(repo, opts, fn ->
         soft_delete_all_with_cascade(repo, queryable, opts)
       end)

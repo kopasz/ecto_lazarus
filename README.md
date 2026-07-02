@@ -16,7 +16,8 @@ Soft deletion is one of those patterns that looks simple until a team has to liv
 - Reads (`Repo.get/2`, `Repo.all/1`, etc.) skip soft-deleted rows by default. To include soft-deleted rows, pass `with_deleted: true`
 - Updates (`Repo.update/2`, `Repo.update_all/3`, etc.) skip soft-deleted rows by default. To update soft-deleted rows intentionally, pass `with_deleted: true`
 - Soft-deleted rows stay hidden through complex Ecto query shapes like joins, subqueries, CTEs, and unions
-- Soft deletes cascade associations where relationships define `on_delete: :delete_all` behaviour
+- Soft deletes can cascade associations where relationships define
+  `on_delete: :delete_all` behaviour
 - Automatic soft-delete for delete-triggering Ecto association replacement flows such as `on_replace: :delete` and `on_replace: :delete_if_exists`
 - Schema and migration helpers
 
@@ -142,8 +143,8 @@ See [Fetch, Update, and Delete APIs](guides/fetch-and-delete-apis.md) and [Query
 
 When you soft-delete record(s), you can cascade soft-delete relationships.
 
-Cascading runs when the delete call uses `cascade: true` (the default).
-Associations then follow their schema metadata recursively:
+Cascading is opt-in. Pass `cascade: true` to follow association metadata
+recursively:
 
 - `on_delete: :delete_all` soft-deletes the child branch
 - `on_delete: :nilify_all` is a noop for soft deletes because the parent row still exists
@@ -158,7 +159,8 @@ follow hard-delete cascade rules.
 
 Suppose we have a `Post` which has many `Comment`'s
 
-If we want `Repo.soft_delete(post)` to cascade soft-delete all comments that belong to that post, we'd need to set them up like so:
+If we want `Repo.soft_delete(post, cascade: true)` to cascade soft-delete all
+comments that belong to that post, we'd need to set them up like so:
 
 ```elixir
 # comment.ex
@@ -170,6 +172,12 @@ end
 schema "posts" do
   has_many :comments, Comment, on_delete: :delete_all
 end
+```
+
+Then enable cascading at the call site:
+
+```elixir
+Repo.soft_delete(post, cascade: true)
 ```
 
 See more info: [Cascade Soft-Deletes](guides/cascade-soft-deletes.md)

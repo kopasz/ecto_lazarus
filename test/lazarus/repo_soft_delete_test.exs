@@ -1796,11 +1796,11 @@ defmodule Lazarus.RepoSoftDeleteTest do
                "Archive request"
     end
 
-    test "soft_delete with cascade: false leaves associated rows untouched" do
+    test "soft_delete leaves associated rows untouched by default" do
       location = insert_location()
       author = insert_author(location)
 
-      assert {:ok, deleted_location} = Repo.soft_delete(location, cascade: false)
+      assert {:ok, deleted_location} = Repo.soft_delete(location)
 
       assert deleted_location.deleted_at != nil
       assert Repo.get(TestLocation, location.id) == nil
@@ -2096,13 +2096,12 @@ defmodule Lazarus.RepoSoftDeleteTest do
       assert Repo.get(TestTreeNode, child.id) == nil
     end
 
-    test "cascade can be disabled, skipped, and given a reason" do
+    test "cascade is disabled by default and associations can be skipped" do
       location1 = insert_location()
       author1 = insert_author(location1)
 
       assert Repo.soft_delete_all(
-               from(location in TestLocation, where: location.id == ^location1.id),
-               cascade: false
+               from(location in TestLocation, where: location.id == ^location1.id)
              ) == {1, nil}
 
       assert Repo.get(TestAuthor, author1.id) != nil
@@ -2319,7 +2318,10 @@ defmodule Lazarus.RepoSoftDeleteTest do
         })
         |> Repo.insert!()
 
-      assert Repo.soft_delete_all(from(account in TestAccount, where: account.id == ^account.id)) ==
+      assert Repo.soft_delete_all(
+               from(account in TestAccount, where: account.id == ^account.id),
+               cascade: true
+             ) ==
                {1, nil}
 
       assert Repo.get(TestAccount, account.id) == nil
@@ -2375,7 +2377,10 @@ defmodule Lazarus.RepoSoftDeleteTest do
         Repo.soft_delete_all(query)
       end
 
-      assert Repo.soft_delete_all(query, allow_schema_less_sources: true) == {1, nil}
+      assert Repo.soft_delete_all(query,
+               cascade: true,
+               allow_schema_less_sources: true
+             ) == {1, nil}
 
       assert Repo.get(TestCascadeHardChild, hard_child.id, with_deleted: true) == nil
       assert Repo.get!(TestCascadeNilifyGrandchild, nilify_grandchild.id).hard_child_id == nil
@@ -2403,6 +2408,7 @@ defmodule Lazarus.RepoSoftDeleteTest do
 
       assert Repo.soft_delete_all(
                from(account in TestAccount, where: account.id == ^account.id),
+               cascade: true,
                prefix: prefix
              ) == {1, nil}
 
@@ -2431,7 +2437,8 @@ defmodule Lazarus.RepoSoftDeleteTest do
 
       assert_raise ArgumentError, ~r/does not define :deleted_at/, fn ->
         Repo.soft_delete_all(
-          from(test_account in TestAccountNoHardDelete, where: test_account.id == ^account.id)
+          from(test_account in TestAccountNoHardDelete, where: test_account.id == ^account.id),
+          cascade: true
         )
       end
     end

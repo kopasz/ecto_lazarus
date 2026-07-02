@@ -203,12 +203,12 @@ more details on single-row soft-deletes.
 
 ### Cascading soft deletes
 
-With `cascade: false`, the database work is one guarded `update_all` against the
-root query.
+By default (`cascade: false`), the database work is one guarded `update_all`
+against the root query.
 
-With the default `cascade: true`, Lazarus walks eligible association branches
-inside a transaction, adding more database work before the root update. It opens
-a transaction, checks whether the root query has active rows, walks eligible
+With `cascade: true`, Lazarus walks eligible association branches inside a
+transaction, adding more database work before the root update. It opens a
+transaction, checks whether the root query has active rows, walks eligible
 associations, and then applies the same guarded root update. Each traversed
 branch can add its own existence check plus a guarded soft-delete update, hard
 delete, or nilify update depending on association metadata. That means cascade
@@ -216,21 +216,21 @@ cost grows with the association graph, not just with the number of root rows.
 
 Association traversal does not continue when any of the following are true:
 
-- `cascade: false` is passed
+- `cascade: true` is not passed
 - the association is listed in `skip_associations`
 - the association has no supported cascade action
 - the query matches no active parent rows
 
-Disable cascading when only the matched rows should be soft-deleted:
+Enable cascading when eligible association branches should also be deleted:
 
 ```elixir
-Repo.soft_delete_all(query, cascade: false)
+Repo.soft_delete_all(query, cascade: true)
 ```
 
 Skip specific branches when the association should be handled separately:
 
 ```elixir
-Repo.soft_delete(post, skip_associations: [:comments])
+Repo.soft_delete(post, cascade: true, skip_associations: [:comments])
 ```
 
 ### Association replacement deletes
@@ -244,9 +244,9 @@ and the parent association is not configured for hard-delete replacement,
 Lazarus routes the child through `Repo.soft_delete/2` instead of letting Ecto
 physically delete it.
 
-That means association replacement can pay the same guarded soft-delete and
-cascade costs as a direct single-row soft delete. The tradeoff is that removing
-a child from an association does not silently become a hard delete.
+That means association replacement pays the same guarded soft-delete cost as a
+direct single-row soft delete. By default, association-replacement deletes do
+not traverse child association branches.
 
 The additional costs do not happen when one of the following are true:
 

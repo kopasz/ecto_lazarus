@@ -2,9 +2,9 @@
 
 When you soft-delete record(s), you can cascade soft-delete relationships.
 
-Lazarus cascades only when the delete runs with `cascade: true` (the default).
-With `cascade: false`, Lazarus only soft-deletes the records matched by the
-delete call.
+Lazarus cascades only when the delete runs with `cascade: true`. Cascading is
+disabled by default, so Lazarus otherwise soft-deletes only the records matched
+by the delete call.
 
 When cascading is enabled, Lazarus follows schema association metadata
 recursively in a transaction:
@@ -30,8 +30,8 @@ rolled back.
 
 Suppose we have a `Post` which has many `Comment`'s
 
-If we want `Repo.soft_delete(post)` to cascade soft-delete all comments that
-belong to that post, we'd need to set them up like so:
+If we want `Repo.soft_delete(post, cascade: true)` to cascade soft-delete all
+comments that belong to that post, we'd need to set them up like so:
 
 ```elixir
 # comment.ex
@@ -48,7 +48,7 @@ end
 These `Post` configurations would NOT cascade:
 
 ```elixir
-# Do not cascade (default behaviour)
+# Do not cascade (default association behaviour)
 schema "posts" do
   has_many :comments, Comment
 end
@@ -70,17 +70,17 @@ end
 
 ## Controlling cascades
 
-By default, cascading is enabled. A simple soft-delete function call like this
-will cascade all eligible associations:
+By default, cascading is disabled. A soft-delete call without `cascade: true`
+only deletes the matched record:
 
 ```elixir
 Repo.soft_delete(post)
 ```
 
-You can disable cascades for specific function calls:
+Enable cascading for a specific call:
 
 ```elixir
-Repo.soft_delete(post, cascade: false)
+Repo.soft_delete(post, cascade: true)
 ```
 
 You can also skip specific associations:
@@ -104,7 +104,7 @@ end
 ```
 
 ```elixir
-Repo.soft_delete(post)
+Repo.soft_delete(post, cascade: true)
 ```
 
 In the example above, `:comments` are soft-deleted if they support soft
