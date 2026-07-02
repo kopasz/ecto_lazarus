@@ -41,8 +41,6 @@ defmodule Lazarus.Repo do
     * `:bypass_tables` - schema-less table names that should keep ordinary
       `update_all` and `delete_all*` behavior and skip read and update
       raw-source filtering
-    * `:allow_raw_sql` - boolean controlling whether raw SQL fragments and
-      direct raw SQL calls are allowed by default for this Repo
 
   ## Example
 
@@ -111,7 +109,6 @@ defmodule Lazarus.Repo do
   defmacro __using__(opts \\ []) do
     bypass_tables = Keyword.get(opts, :bypass_tables, [])
     bypass_schemas = Keyword.get(opts, :bypass_schemas, [])
-    allow_raw_sql = Keyword.get(opts, :allow_raw_sql, false)
     deleted_at_field = Lazarus.Config.deleted_at_field()
 
     # credo:disable-for-next-line Credo.Check.Refactor.LongQuoteBlocks
@@ -120,7 +117,6 @@ defmodule Lazarus.Repo do
 
       @bypass_schemas unquote(bypass_schemas)
       @bypass_tables unquote(bypass_tables)
-      @allow_raw_sql unquote(allow_raw_sql)
 
       @bypassed_ecto_modules [
         Ecto.Association.Has,
@@ -219,7 +215,7 @@ defmodule Lazarus.Repo do
           cascading is enabled)
         * `:allow_raw_sql` - boolean controlling whether fragments are allowed
           in the bulk soft-delete query (accepted values: `true`, `false`;
-          default: repo config `:allow_raw_sql`, then `false`)
+          default: `false`)
         * `:allow_schema_less_sources` - boolean controlling whether
           schema-less joins and nested sources are allowed in the bulk
           soft-delete query (accepted values: `true`, `false`; default:
@@ -245,7 +241,7 @@ defmodule Lazarus.Repo do
           )
       """
       def soft_delete_all(queryable, opts \\ []) do
-        Lazarus.Runtime.soft_delete_all(__MODULE__, queryable, __lazarus_runtime_opts__(opts))
+        Lazarus.Runtime.soft_delete_all(__MODULE__, queryable, opts)
       end
 
       defoverridable update: 1,
@@ -717,7 +713,6 @@ defmodule Lazarus.Repo do
 
       defp __lazarus_read_filter_opts__(opts) do
         opts
-        |> Keyword.put_new(:allow_raw_sql, @allow_raw_sql)
         |> Keyword.put(:_lazarus_bypass_schemas, @bypass_schemas)
         |> Keyword.put(:_lazarus_bypass_tables, __lazarus_bypass_tables__())
       end
@@ -725,7 +720,7 @@ defmodule Lazarus.Repo do
       defp __lazarus_write_filter_opts__(opts), do: __lazarus_read_filter_opts__(opts)
 
       defp __lazarus_validate_raw_sql!(opts) do
-        unless Keyword.get(opts, :allow_raw_sql, @allow_raw_sql) do
+        unless Keyword.get(opts, :allow_raw_sql, false) do
           raise ArgumentError,
                 "raw SQL calls are not allowed by Lazarus because Lazarus cannot safely inspect arbitrary SQL. " <>
                   "Use schema-aware Ecto queries, or pass allow_raw_sql: true to acknowledge the raw SQL."
@@ -738,10 +733,6 @@ defmodule Lazarus.Repo do
 
       defp __lazarus_schema_write_opts__(opts) do
         Keyword.drop(opts, [:with_deleted, :allow_raw_sql, :allow_schema_less_sources])
-      end
-
-      defp __lazarus_runtime_opts__(opts) do
-        Keyword.put_new(opts, :allow_raw_sql, @allow_raw_sql)
       end
 
       defp __lazarus_bypass_tables__ do

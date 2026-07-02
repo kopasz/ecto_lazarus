@@ -18,28 +18,6 @@ That does three things:
 - Adds explicit `Repo.soft_delete*` and `Repo.hard_delete*` functions
 - Hides soft-deleted rows from normal reads and skips them in updates by default
 
-## Allowing raw SQL by default
-
-By default Lazarus rejects raw SQL fragments and direct SQL calls through the
-Repo because it cannot inspect arbitrary SQL, deeming them unsafe. If a repo
-intentionally allows raw SQL broadly, configure it at the Repo boundary:
-
-```elixir
-defmodule MyApp.Repo do
-  use Ecto.Repo, otp_app: :my_app, adapter: Ecto.Adapters.Postgres
-
-  use Lazarus,
-    allow_raw_sql: true
-end
-```
-
-Repo-level `allow_raw_sql: true` is generally **not recommended**. It
-compromises safety by removing Lazarus' ability to nudge developers toward
-schema-aware Ecto patterns it can inspect, so it should only be used as a last
-resort when raw SQL restrictions are too disruptive and narrower per-call opts
-or a separate repo will not work. See
-[Overcoming Limitations](overcoming-limitations.md#raw-sql) for more info.
-
 ## Bypassing schemas and tables
 
 If your repo absolutely NEEDS to leave specific schemas/tables alone, you can

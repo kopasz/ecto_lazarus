@@ -355,12 +355,6 @@ Repo.query!("select * from authors", [], allow_raw_sql: true)
 Repo.stream("select * from authors", [], allow_raw_sql: true)
 ```
 
-Repo-level `allow_raw_sql: true` is generally not recommended. It compromises
-safety by removing Lazarus' ability to nudge developers toward schema-aware Ecto
-patterns it can inspect, so it should only be used as a last resort when raw SQL
-restrictions are too disruptive and narrower per-call opts or a separate repo
-will not work. See [Overcoming Limitations](overcoming-limitations.md#raw-sql).
-
 Direct calls to `Ecto.Adapters.SQL.query/4` or `Ecto.Adapters.SQL.stream/4`
 bypass Lazarus entirely.
 
