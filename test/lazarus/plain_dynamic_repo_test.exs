@@ -58,7 +58,10 @@ defmodule Lazarus.PlainDynamicRepoTest do
       |> Repo.insert!()
 
     assert Repo.get(TestAccount, account.id) == nil
-    assert %TestAccount{id: id, deleted_at: ^deleted_at} = PlainDynamicRepo.get(TestAccount, account.id)
+
+    assert %TestAccount{id: id, deleted_at: ^deleted_at} =
+             PlainDynamicRepo.get(TestAccount, account.id)
+
     assert id == account.id
   end
 
