@@ -72,7 +72,7 @@ defmodule Lazarus do
   ## Options
 
     * `:reason` - string reason persisted to `deletion_reason` when the schema
-      includes that field
+      includes that field, or `nil` (default: `nil`)
     * `:cascade` - boolean controlling whether eligible associations are
       cascaded (accepted values: `true`, `false`; default: `false`)
     * `:reload_after_delete` - boolean controlling whether Lazarus reloads the
@@ -84,9 +84,8 @@ defmodule Lazarus do
       after deletion is more accurate, but costs one additional database call.
     * `:skip_associations` - list of association field names to skip during
       cascading, such as `[:comments, :ratings]`
-    * `:cascade_depth` - non-negative integer recursion cap for cascading
-      (default: `10`; values less than or equal to `0` raise when cascading is
-      enabled)
+    * `:cascade_depth` - positive integer recursion cap for cascading
+      (default: `10`)
 
   ## Examples
 
@@ -142,14 +141,13 @@ defmodule Lazarus do
   ## Options
 
     * `:reason` - string reason persisted to `deletion_reason` when the schema
-      includes that field
+      includes that field, or `nil` (default: `nil`)
     * `:cascade` - boolean controlling whether eligible associations are
       cascaded (accepted values: `true`, `false`; default: `false`)
     * `:skip_associations` - list of association field names to skip during
       cascading, such as `[:comments, :ratings]`
-    * `:cascade_depth` - non-negative integer recursion cap for cascading
-      (default: `10`; values less than or equal to `0` raise when cascading is
-      enabled)
+    * `:cascade_depth` - positive integer recursion cap for cascading
+      (default: `10`)
     * `:allow_raw_sql` - boolean controlling whether fragments are allowed in
       the bulk soft-delete query (accepted values: `true`, `false`; default:
       `false`)

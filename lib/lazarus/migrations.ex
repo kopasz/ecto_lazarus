@@ -59,6 +59,7 @@ defmodule Lazarus.Migrations do
       opts =
         Lazarus.Config.migration_soft_deletes(Ecto.Migration.repo())
         |> Keyword.merge(unquote(opts))
+        |> Lazarus.Config.validate_schema_options!()
 
       deleted_at_type =
         opts

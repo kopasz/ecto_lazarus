@@ -24,17 +24,25 @@ defmodule Lazarus.Query do
   Non-query values are returned unchanged.
   """
   def deep_filter_soft_deleted(%Ecto.Query{} = query, opts) do
+    opts = Config.validate_query_options!(opts)
     filter_soft_deleted(query, opts, :read)
   end
 
-  def deep_filter_soft_deleted(other, _opts), do: other
+  def deep_filter_soft_deleted(other, opts) do
+    Config.validate_query_options!(opts)
+    other
+  end
 
   @doc false
   def filter_update_soft_deleted(%Ecto.Query{} = query, opts) do
+    opts = Config.validate_query_options!(opts)
     filter_soft_deleted(query, opts, :update_all)
   end
 
-  def filter_update_soft_deleted(other, _opts), do: other
+  def filter_update_soft_deleted(other, opts) do
+    Config.validate_query_options!(opts)
+    other
+  end
 
   @doc false
   def active_pk_query(schema, data) do
@@ -73,6 +81,8 @@ defmodule Lazarus.Query do
 
   @doc false
   def reject_unsafe_query!(%Ecto.Query{} = query, opts) do
+    opts = Config.validate_query_options!(opts)
+
     if allow_raw_sql?(opts) do
       query
     else
@@ -84,7 +94,10 @@ defmodule Lazarus.Query do
     end
   end
 
-  def reject_unsafe_query!(other, _opts), do: other
+  def reject_unsafe_query!(other, opts) do
+    Config.validate_query_options!(opts)
+    other
+  end
 
   defp reject_unsafe_update_root!(
          %Ecto.Query{from: %{source: {table, nil}}} = query,

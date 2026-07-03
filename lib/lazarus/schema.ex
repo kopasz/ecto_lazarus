@@ -81,6 +81,7 @@ defmodule Lazarus.Schema do
       opts =
         @soft_deletes_opts
         |> Keyword.merge(unquote(opts))
+        |> Lazarus.Config.validate_schema_options!()
 
       deleted_at_type =
         opts

@@ -2,11 +2,6 @@
 
 This guide is the high-level map of Lazarus's read, update, and delete surface.
 
-For exact per-function reference details, read:
-
-- `Lazarus` for the repo-explicit soft-delete helpers
-- `Lazarus.Repo` for the functions injected into your Repo by `use Lazarus`
-
 ## Read APIs
 
 Lazarus does not add separate read helpers. Instead, it changes the behavior of

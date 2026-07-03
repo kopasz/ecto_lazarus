@@ -66,6 +66,25 @@ defmodule Lazarus.SoftDeleteHelpersTest do
                  end
   end
 
+  test "schema helper requires include_reason to be a boolean" do
+    module_name = unique_module(:InvalidSchemaIncludeReason)
+
+    assert_raise ArgumentError,
+                 ~r/expected :include_reason to be a boolean/,
+                 fn ->
+                   Code.compile_string("""
+                   defmodule #{inspect(module_name)} do
+                     use Ecto.Schema
+                     use Lazarus.Schema
+
+                     schema "invalid_schema_include_reason_records" do
+                       soft_deletes(include_reason: "false")
+                     end
+                   end
+                   """)
+                 end
+  end
+
   test "schema helper turns hard-delete attributes into generated functions" do
     module_name = unique_module(:GeneratedHardDeleteMetadata)
 
@@ -144,6 +163,38 @@ defmodule Lazarus.SoftDeleteHelpersTest do
 
     assert_raise ArgumentError,
                  ~r/unsupported deleted_at_type :integer/,
+                 fn ->
+                   Ecto.Migrator.up(
+                     repo,
+                     unique_migration_version(),
+                     module_name,
+                     log: false
+                   )
+                 end
+  end
+
+  test "migration helper requires include_reason to be a boolean" do
+    repo = Lazarus.ConfigMigrationRepo
+    module_name = unique_module(:InvalidMigrationIncludeReason)
+
+    Code.compile_string("""
+    defmodule #{inspect(module_name)} do
+      use Ecto.Migration
+      use Lazarus.Migrations
+
+      def change do
+        create table(:invalid_migration_include_reason_records) do
+          add(:label, :string)
+          soft_deletes(include_reason: "false")
+        end
+      end
+    end
+    """)
+
+    ensure_repo_started(repo)
+
+    assert_raise ArgumentError,
+                 ~r/expected :include_reason to be a boolean/,
                  fn ->
                    Ecto.Migrator.up(
                      repo,

@@ -56,7 +56,8 @@ defmodule Lazarus.Runtime do
   deleted-at field.
 
   Options:
-    * `:reason` - sets the deletion-reason field when the schema supports it
+    * `:reason` - sets the deletion-reason field when the schema supports it;
+      accepts a string or `nil` (default: `nil`)
     * `:cascade` - cascades to associations when true (default: `false`)
     * `:reload_after_delete` - loads the soft-deleted struct from the database on
       success (default: repo config `:reload_after_delete`, then `false`). The
@@ -74,6 +75,8 @@ defmodule Lazarus.Runtime do
   already soft-deleted or no longer exists.
   """
   def soft_delete(repo, struct_or_changeset, opts \\ []) do
+    opts = Config.validate_soft_delete_options!(opts)
+
     struct =
       case struct_or_changeset do
         %Ecto.Changeset{data: data} -> data
@@ -135,14 +138,13 @@ defmodule Lazarus.Runtime do
   ## Options
 
     * `:reason` - string reason persisted to `deletion_reason` when the schema
-      includes that field
+      includes that field, or `nil` (default: `nil`)
     * `:cascade` - boolean controlling whether eligible associations are
       cascaded (accepted values: `true`, `false`; default: `false`)
     * `:skip_associations` - list of association field names to skip during
       cascading, such as `[:comments, :ratings]`
-    * `:cascade_depth` - non-negative integer recursion cap for cascading
-      (default: `10`; values less than or equal to `0` raise when cascading is
-      enabled)
+    * `:cascade_depth` - positive integer recursion cap for cascading
+      (default: `10`)
     * `:allow_raw_sql` - boolean controlling whether fragments are allowed in
       the bulk soft-delete query (accepted values: `true`, `false`; default:
       `false`)
@@ -153,6 +155,8 @@ defmodule Lazarus.Runtime do
   subquery roots are rejected for soft-delete writes.
   """
   def soft_delete_all(repo, queryable, opts \\ []) do
+    opts = Config.validate_soft_delete_options!(opts)
+
     queryable
     |> Ecto.Queryable.to_query()
     |> Lazarus.Query.reject_unsafe_query!(opts)

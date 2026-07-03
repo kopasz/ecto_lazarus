@@ -138,7 +138,7 @@ defmodule Lazarus.Repo do
       ## Options
 
         * `:reason` - string reason persisted to `deletion_reason` when the
-          schema includes that field
+          schema includes that field, or `nil` (default: `nil`)
         * `:cascade` - boolean controlling whether eligible associations are
           cascaded (accepted values: `true`, `false`; default: `false`)
         * `:reload_after_delete` - boolean controlling whether Lazarus reloads
@@ -149,9 +149,8 @@ defmodule Lazarus.Repo do
           deletion is more accurate, but costs one additional database call.
         * `:skip_associations` - list of association field names to skip during
           cascading, such as `[:comments, :ratings]`
-        * `:cascade_depth` - non-negative integer recursion cap for cascading
-          (default: `10`; values less than or equal to `0` raise when
-          cascading is enabled)
+        * `:cascade_depth` - positive integer recursion cap for cascading
+          (default: `10`)
 
       ## Examples
 
@@ -205,14 +204,13 @@ defmodule Lazarus.Repo do
       ## Options
 
         * `:reason` - string reason persisted to `deletion_reason` when the
-          schema includes that field
+          schema includes that field, or `nil` (default: `nil`)
         * `:cascade` - boolean controlling whether eligible associations are
           cascaded (accepted values: `true`, `false`; default: `false`)
         * `:skip_associations` - list of association field names to skip during
           cascading, such as `[:comments, :ratings]`
-        * `:cascade_depth` - non-negative integer recursion cap for cascading
-          (default: `10`; values less than or equal to `0` raise when
-          cascading is enabled)
+        * `:cascade_depth` - positive integer recursion cap for cascading
+          (default: `10`)
         * `:allow_raw_sql` - boolean controlling whether fragments are allowed
           in the bulk soft-delete query (accepted values: `true`, `false`;
           default: `false`)
@@ -286,6 +284,8 @@ defmodule Lazarus.Repo do
       """
       @impl true
       def update(struct_or_changeset, opts \\ []) do
+        opts = Lazarus.Config.validate_update_options!(opts)
+
         case __lazarus_guard_update_changeset__(struct_or_changeset, opts) do
           {:update, changeset} ->
             super(changeset, __lazarus_schema_write_opts__(opts))
@@ -326,6 +326,8 @@ defmodule Lazarus.Repo do
       """
       @impl true
       def insert_or_update(changeset, opts \\ []) do
+        opts = Lazarus.Config.validate_update_options!(opts)
+
         case __lazarus_insert_or_update_state__(changeset) do
           :loaded ->
             update(changeset, opts)
@@ -720,6 +722,8 @@ defmodule Lazarus.Repo do
       defp __lazarus_write_filter_opts__(opts), do: __lazarus_read_filter_opts__(opts)
 
       defp __lazarus_validate_raw_sql!(opts) do
+        Lazarus.Config.validate_query_options!(opts)
+
         unless Keyword.get(opts, :allow_raw_sql, false) do
           raise ArgumentError,
                 "raw SQL calls are not allowed by Lazarus because Lazarus cannot safely inspect arbitrary SQL. " <>

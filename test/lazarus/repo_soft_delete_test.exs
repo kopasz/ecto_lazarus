@@ -2230,7 +2230,7 @@ defmodule Lazarus.RepoSoftDeleteTest do
 
       location = insert_location()
 
-      assert_raise RuntimeError, ~r/cascade depth limit reached/, fn ->
+      assert_raise ArgumentError, ~r/expected :cascade_depth to be a positive integer/, fn ->
         Repo.soft_delete_all(
           from(test_location in TestLocation, where: test_location.id == ^location.id),
           cascade: true,
@@ -2650,6 +2650,57 @@ defmodule Lazarus.RepoSoftDeleteTest do
       assert Lazarus.deep_filter_soft_deleted("not a query", []) == "not a query"
       assert Lazarus.deep_filter_soft_deleted(nil, []) == nil
       assert Lazarus.deep_filter_soft_deleted(%{foo: :bar}, []) == %{foo: :bar}
+    end
+
+    test "public query options reject truthy non-boolean values" do
+      query = from(author in TestAuthor)
+
+      for option_name <- [:with_deleted, :allow_raw_sql, :allow_schema_less_sources] do
+        assert_raise ArgumentError,
+                     Regex.compile!("expected #{inspect(option_name)} to be a boolean"),
+                     fn ->
+                       Repo.all(query, [{option_name, "false"}])
+                     end
+      end
+
+      assert_raise ArgumentError, ~r/expected :allow_raw_sql to be a boolean/, fn ->
+        Repo.query!("SELECT 1", [], allow_raw_sql: :yes)
+      end
+    end
+
+    test "public soft-delete options reject invalid values before writing" do
+      location = insert_location()
+      author = insert_author(location)
+
+      invalid_options = [
+        {[reason: 123], ~r/expected :reason to be nil or a string/},
+        {[cascade: "false"], ~r/expected :cascade to be a boolean/},
+        {[reload_after_delete: "false"], ~r/expected :reload_after_delete to be a boolean/},
+        {[cascade_depth: 0], ~r/expected :cascade_depth to be a positive integer/},
+        {[skip_associations: [:comments, "ratings"]],
+         ~r/expected :skip_associations to be a list of atoms/}
+      ]
+
+      for {opts, message} <- invalid_options do
+        assert_raise ArgumentError, message, fn ->
+          Repo.soft_delete(author, opts)
+        end
+      end
+
+      assert Repo.get!(TestAuthor, author.id).deleted_at == nil
+    end
+
+    test "single-row updates reject truthy with_deleted values" do
+      location = insert_location()
+      author = insert_author(location)
+
+      assert_raise ArgumentError, ~r/expected :with_deleted to be a boolean/, fn ->
+        author
+        |> Ecto.Changeset.change(name: "Not updated")
+        |> Repo.update(with_deleted: "false")
+      end
+
+      assert Repo.get!(TestAuthor, author.id).name == author.name
     end
   end
 end

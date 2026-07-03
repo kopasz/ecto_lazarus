@@ -14,6 +14,47 @@ defmodule Lazarus.Config do
   def deletion_reason_field, do: @deletion_reason_field
   def supported_deleted_at_types, do: @supported_deleted_at_types
 
+  def validate_query_options!(opts) do
+    opts
+    |> validate_keyword_options!()
+    |> validate_boolean_options!([
+      :with_deleted,
+      :allow_raw_sql,
+      :allow_schema_less_sources
+    ])
+  end
+
+  def validate_update_options!(opts) do
+    opts
+    |> validate_keyword_options!()
+    |> validate_boolean_options!([
+      :with_deleted,
+      :allow_raw_sql,
+      :allow_schema_less_sources
+    ])
+  end
+
+  def validate_soft_delete_options!(opts) do
+    opts
+    |> validate_keyword_options!()
+    |> validate_boolean_options!([
+      :cascade,
+      :reload_after_delete,
+      :with_deleted,
+      :allow_raw_sql,
+      :allow_schema_less_sources
+    ])
+    |> validate_reason_option!()
+    |> validate_positive_integer_option!(:cascade_depth)
+    |> validate_atom_list_option!(:skip_associations)
+  end
+
+  def validate_schema_options!(opts) do
+    opts
+    |> validate_keyword_options!()
+    |> validate_boolean_options!([:include_reason])
+  end
+
   def validate_deleted_at_type!(deleted_at_type)
 
   def validate_deleted_at_type!(deleted_at_type)
@@ -40,12 +81,92 @@ defmodule Lazarus.Config do
   def migration_soft_deletes(_repo), do: []
 
   def reload_after_delete(repo) when is_atom(repo) do
-    repo
-    |> repo_config()
-    |> Keyword.get(:reload_after_delete, false)
+    opts = repo_config(repo)
+    validate_boolean_options!(opts, [:reload_after_delete])
+    Keyword.get(opts, :reload_after_delete, false)
   end
 
   def reload_after_delete(_repo), do: false
+
+  defp validate_keyword_options!(opts) when is_list(opts) do
+    if Keyword.keyword?(opts) do
+      opts
+    else
+      raise ArgumentError, "expected options to be a keyword list, got: #{inspect(opts)}"
+    end
+  end
+
+  defp validate_keyword_options!(opts) do
+    raise ArgumentError, "expected options to be a keyword list, got: #{inspect(opts)}"
+  end
+
+  defp validate_boolean_options!(opts, option_names) do
+    Enum.each(option_names, fn option_name ->
+      case Keyword.fetch(opts, option_name) do
+        {:ok, value} when is_boolean(value) ->
+          :ok
+
+        {:ok, value} ->
+          raise ArgumentError,
+                "expected #{inspect(option_name)} to be a boolean, got: #{inspect(value)}"
+
+        :error ->
+          :ok
+      end
+    end)
+
+    opts
+  end
+
+  defp validate_reason_option!(opts) do
+    case Keyword.fetch(opts, :reason) do
+      {:ok, value} when is_binary(value) or is_nil(value) ->
+        opts
+
+      {:ok, value} ->
+        raise ArgumentError,
+              "expected :reason to be nil or a string, got: #{inspect(value)}"
+
+      :error ->
+        opts
+    end
+  end
+
+  defp validate_positive_integer_option!(opts, option_name) do
+    case Keyword.fetch(opts, option_name) do
+      {:ok, value} when is_integer(value) and value > 0 ->
+        opts
+
+      {:ok, value} ->
+        raise ArgumentError,
+              "expected #{inspect(option_name)} to be a positive integer, got: #{inspect(value)}"
+
+      :error ->
+        opts
+    end
+  end
+
+  defp validate_atom_list_option!(opts, option_name) do
+    case Keyword.fetch(opts, option_name) do
+      {:ok, value} when is_list(value) ->
+        if Enum.all?(value, &is_atom/1) do
+          opts
+        else
+          raise_invalid_atom_list!(option_name, value)
+        end
+
+      {:ok, value} ->
+        raise_invalid_atom_list!(option_name, value)
+
+      :error ->
+        opts
+    end
+  end
+
+  defp raise_invalid_atom_list!(option_name, value) do
+    raise ArgumentError,
+          "expected #{inspect(option_name)} to be a list of atoms, got: #{inspect(value)}"
+  end
 
   defp repo_config(repo) do
     if function_exported?(repo, :config, 0) do
