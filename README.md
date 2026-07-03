@@ -34,6 +34,8 @@ See [Overcoming Limitations](guides/overcoming-limitations.md) for the full list
 
 ## Installation
 
+Lazarus supports Ecto 3.13 and 3.14.
+
 ```elixir
 def deps do
   [

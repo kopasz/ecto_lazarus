@@ -77,9 +77,12 @@ defmodule Lazarus.MixProject do
   end
 
   defp deps do
+    ecto_requirement =
+      System.get_env("ECTO_REQUIREMENT", "~> 3.13.0 or ~> 3.14.0")
+
     [
-      {:ecto, "~> 3.13"},
-      {:ecto_sql, "~> 3.13", only: :test},
+      {:ecto, ecto_requirement},
+      {:ecto_sql, ecto_requirement, only: :test},
       {:postgrex, ">= 0.0.0", only: :test},
       {:ex_doc, "~> 0.38", only: :dev, runtime: false},
       {:excoveralls, "~> 0.18", only: :test},

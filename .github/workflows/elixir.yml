@@ -11,8 +11,12 @@ permissions:
 
 jobs:
   build:
-    name: Build, lint, and test
+    name: Build, lint, and test (Ecto ${{ matrix.ecto }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        ecto: ["3.13", "3.14"]
     services:
       postgres:
         image: postgres:18
@@ -29,6 +33,7 @@ jobs:
           --health-retries=5
     env:
       MIX_ENV: test
+      ECTO_REQUIREMENT: "~> ${{ matrix.ecto }}.0"
 
     steps:
       - uses: actions/checkout@v4
@@ -51,10 +56,10 @@ jobs:
           path: |
             deps
             _build
-          key: ${{ runner.os }}-mix-${{ env.MIX_ENV }}-${{ steps.beam.outputs.elixir-version }}-${{ steps.beam.outputs.otp-version }}-${{ hashFiles('**/mix.lock') }}
+          key: ${{ runner.os }}-mix-${{ env.MIX_ENV }}-ecto-${{ matrix.ecto }}-${{ steps.beam.outputs.elixir-version }}-${{ steps.beam.outputs.otp-version }}-${{ hashFiles('**/mix.lock') }}
           restore-keys: |
-            ${{ runner.os }}-mix-${{ env.MIX_ENV }}-${{ steps.beam.outputs.elixir-version }}-${{ steps.beam.outputs.otp-version }}-
-            ${{ runner.os }}-mix-${{ env.MIX_ENV }}-
+            ${{ runner.os }}-mix-${{ env.MIX_ENV }}-ecto-${{ matrix.ecto }}-${{ steps.beam.outputs.elixir-version }}-${{ steps.beam.outputs.otp-version }}-
+            ${{ runner.os }}-mix-${{ env.MIX_ENV }}-ecto-${{ matrix.ecto }}-
 
       - name: Install Hex and Rebar
         run: |
@@ -62,7 +67,9 @@ jobs:
           mix local.rebar --force
 
       - name: Install dependencies
-        run: mix deps.get
+        run: |
+          mix deps.unlock --all
+          mix deps.get
 
       - name: Compile
         run: mix compile --warnings-as-errors
