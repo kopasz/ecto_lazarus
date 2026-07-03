@@ -43,7 +43,7 @@ See [Overcoming Limitations](guides/overcoming-limitations.md) for the full list
 ```elixir
 def deps do
   [
-    {:lazarus, "~> 0.1.0"}
+    {:lazarus, "~> 1.0"}
   ]
 end
 ```

@@ -1,7 +1,7 @@
 defmodule Lazarus.MixProject do
   use Mix.Project
 
-  @version "0.1.0"
+  @version "1.0.0"
   @source_url "https://github.com/kopasz/ecto_lazarus"
 
   def project do
@@ -19,6 +19,7 @@ defmodule Lazarus.MixProject do
         source_ref: "v#{@version}",
         extras: [
           "README.md",
+          "CHANGELOG.md",
           "guides/repo-module-setup.md",
           "guides/schema-setup.md",
           "guides/migration-setup.md",
@@ -29,7 +30,7 @@ defmodule Lazarus.MixProject do
           "guides/overcoming-limitations.md"
         ],
         groups_for_extras: [
-          Overview: ["README.md"],
+          Overview: ["README.md", "CHANGELOG.md"],
           Guides: [
             "guides/repo-module-setup.md",
             "guides/schema-setup.md",
@@ -66,6 +67,7 @@ defmodule Lazarus.MixProject do
         "guides",
         "mix.exs",
         "README.md",
+        "CHANGELOG.md",
         "LICENSE"
       ],
       maintainers: ["Tomasz Kopec"],
