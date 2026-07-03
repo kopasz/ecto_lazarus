@@ -32,9 +32,13 @@ Soft deletion is one of those patterns that looks simple until a team has to liv
 
 See [Overcoming Limitations](guides/overcoming-limitations.md) for the full list of limitations and escape hatches.
 
-## Installation
+## Compatibility
 
-Lazarus supports Ecto 3.13 and 3.14.
+- Adapter: tested only with Postgres
+- Elixir: 1.15 - 1.20
+- Ecto: 3.13 - 3.14
+
+## Installation
 
 ```elixir
 def deps do
