@@ -38,6 +38,7 @@ defmodule Lazarus.PlainDynamicRepoTest do
       |> Repo.insert!()
 
     assert_raise ArgumentError, ~r/Repo.delete\/1 is disabled/, fn ->
+      # credo:disable-for-next-line Credo.Check.Refactor.Apply
       apply(Repo, :delete, [account])
     end
 
